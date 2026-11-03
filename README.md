@@ -21,11 +21,13 @@ Once a day, discovery reads the newest relay lists (NIP-65) on up to 10 listed r
 
 Every hour, the provider probes each candidate with its own relay list (kind 10002). A relay passes when, without auth, it still serves the last relay list it accepted from the provider, and it accepts the current one and serves it back.
 
+A run of passed probes goes on through a brief outage: up to 3 hours, once a day at most. With 8 home relays per user, a relay down for an hour or two harms nobody, and a single failed probe would otherwise restart a week of tests. A relay that loses the relay list it accepted, or refuses by policy, ends its run at once. A longer outage ends the run where the outage began.
+
 Each change to the list moves the home relays of some users, so the list changes slowly:
 
 - A new list starts up: nobody relies on it yet, so moving home relays costs nothing, and every candidate joins as soon as it passes. The start-up lasts 14 days (twice the join delay), or until the admin ends it, which they do when they announce the list. A list taken over after a lost state is already in use, so it does not start up.
 - After the start-up, a relay joins after passing every probe for 7 days, in turn: the list grows by an eighth of its size a week at most, so that the home relays of each user change by about one a week. The most named relays join first.
-- A relay listed before it passed every probe for 7 days is on trial: it leaves at its first failure, until it has. Ending the start-up early keeps that bar for every relay on the list.
+- A relay listed before it passed every probe for 7 days is on trial: until it has, it leaves as soon as it fails beyond a brief outage. Ending the start-up early keeps that bar for every relay on the list.
 - Any other listed relay leaves after failing every probe for 3 days.
 - While the list has fewer than 8 relays, the pinned relays join as soon as they pass, then the most named discovered ones until it has 8.
 - A round where more than half of the relays that passed their last probe fail is ignored: the provider is more likely offline than the relays. Relays that kept failing do not count, so that they cannot block every round.

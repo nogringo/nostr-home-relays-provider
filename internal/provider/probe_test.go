@@ -98,6 +98,32 @@ func TestProbeFailsWhenTheRelayLostTheList(t *testing.T) {
 	}
 }
 
+func TestProbeKeepsWhatTheRelayHeldWhenItRefusesTheNewList(t *testing.T) {
+	relay := newTestRelay(t)
+	key := nostr.Generate()
+	first := signedRelayList(t, key)
+	heldAt, err := probe(context.Background(), relay.url, first, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay.relay.OnEvent = func(context.Context, nostr.Event) (bool, string) { return true, "rate-limited: slow down" }
+	second := nostr.Event{Kind: first.Kind, CreatedAt: first.CreatedAt + 1, Tags: first.Tags}
+	if err := second.Sign(key); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := probe(context.Background(), relay.url, second, heldAt)
+	if err == nil || errors.Is(err, errLost) || held != first.CreatedAt {
+		t.Fatalf("got %v, %v", held, err)
+	}
+	if err := relay.store.DeleteEvent(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if held, err = probe(context.Background(), relay.url, second, heldAt); !errors.Is(err, errLost) || held != first.CreatedAt {
+		t.Fatalf("after losing the list: got %v, %v", held, err)
+	}
+}
+
 func TestProbeFailsWhenReadsNeedAuth(t *testing.T) {
 	relay := newTestRelay(t)
 	relay.relay.OnRequest = func(context.Context, nostr.Filter) (bool, string) { return true, "auth-required: sign in first" }

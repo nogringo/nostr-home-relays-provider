@@ -90,14 +90,53 @@ func TestUpdateMakesANewcomerWaitOnAFullList(t *testing.T) {
 		t.Fatalf("joined %v right away", joined)
 	}
 	at(2*time.Hour, false)
-	if joined := at(3*time.Hour, true); len(joined) != 0 {
+	at(2*time.Hour+BriefOutage, false)
+	back := 3*time.Hour + BriefOutage
+	if joined := at(back, true); len(joined) != 0 {
 		t.Fatalf("joined %v", joined)
 	}
-	if joined := at(3*time.Hour+testJoinAfter-time.Minute, true); len(joined) != 0 {
-		t.Fatalf("a failed probe did not restart the wait: joined %v", joined)
+	if joined := at(back+testJoinAfter-time.Minute, true); len(joined) != 0 {
+		t.Fatalf("an outage longer than a brief one did not restart the wait: joined %v", joined)
 	}
-	if joined := at(3*time.Hour+testJoinAfter, true); !slices.Equal(joined, []string{newcomer}) {
+	if joined := at(back+testJoinAfter, true); !slices.Equal(joined, []string{newcomer}) {
 		t.Fatalf("joined %v after a full week of passed probes", joined)
+	}
+}
+
+func TestRecordForgivesABriefOutageOnceADay(t *testing.T) {
+	down := outcome{err: errors.New("down")}
+	relay := &Relay{}
+	relay.record(outcome{}, start)
+	for hour := range 3 {
+		relay.record(down, start.Add(time.Duration(hour+1)*time.Hour))
+	}
+	relay.record(outcome{}, start.Add(4*time.Hour))
+	if !relay.Passing || !relay.Since.Equal(start) {
+		t.Fatalf("an outage of 3 probes ended the run: %+v", relay)
+	}
+
+	relay.record(down, start.Add(5*time.Hour))
+	if relay.Passing || !relay.Since.Equal(start.Add(5*time.Hour)) {
+		t.Fatalf("forgave a second outage the same day: %+v", relay)
+	}
+
+	relay.record(outcome{}, start.Add(6*time.Hour))
+	outage := start.Add(6*time.Hour + day)
+	relay.record(down, outage)
+	if !relay.Passing {
+		t.Fatal("did not forgive an outage a day after the last")
+	}
+	relay.record(down, outage.Add(BriefOutage))
+	if relay.Passing || !relay.Since.Equal(outage) {
+		t.Fatalf("an outage as long as a brief one did not end the run where it began: %+v", relay)
+	}
+
+	for _, err := range []error{errLost, policyRefusal{errors.New("restricted: members only")}} {
+		relay.record(outcome{}, relay.LastProbe.Add(time.Hour))
+		relay.record(outcome{err: err}, relay.LastProbe.Add(2*day))
+		if relay.Passing {
+			t.Fatalf("forgave %v", err)
+		}
 	}
 }
 
@@ -316,17 +355,27 @@ func TestUpdateListsEveryPassingRelayDuringTheStartUp(t *testing.T) {
 	}
 }
 
-func TestUpdateTakesARelayOnTrialOffAtItsFirstFailure(t *testing.T) {
+func TestUpdateTakesARelayOnTrialOffWhenItsRunEnds(t *testing.T) {
 	candidates := relayURLs(10)
 	state := testState(candidates)
 	state.StartUpEnds = start.Add(StartUp(testJoinAfter))
 	state.update(outcomes(candidates), start)
 	early, proven := candidates[0], candidates[1]
-
-	if _, left := state.update(outcomes(candidates[1:], early), start.Add(time.Hour)); !slices.Equal(left, []string{early}) {
-		t.Fatalf("left %v at the first failure of a relay on trial", left)
+	lost := func(urls ...string) map[string]outcome {
+		results := outcomes(candidates)
+		for _, url := range urls {
+			results[url] = outcome{err: errLost}
+		}
+		return results
 	}
-	if joined, _ := state.update(outcomes(candidates), start.Add(2*time.Hour)); !slices.Equal(joined, []string{early}) || !state.Relays[early].OnTrial {
+
+	if _, left := state.update(outcomes(candidates[1:], early), start.Add(time.Hour)); len(left) != 0 {
+		t.Fatalf("left %v for a brief outage", left)
+	}
+	if _, left := state.update(lost(early), start.Add(2*time.Hour)); !slices.Equal(left, []string{early}) {
+		t.Fatalf("left %v when the run of a relay on trial ended", left)
+	}
+	if joined, _ := state.update(outcomes(candidates), start.Add(3*time.Hour)); !slices.Equal(joined, []string{early}) || !state.Relays[early].OnTrial {
 		t.Fatalf("joined %v back during the start-up", joined)
 	}
 
@@ -335,7 +384,7 @@ func TestUpdateTakesARelayOnTrialOffAtItsFirstFailure(t *testing.T) {
 	if state.Relays[proven].OnTrial || !state.Relays[early].OnTrial {
 		t.Fatal("a trial does not end after passing every probe for the join delay")
 	}
-	if _, left := state.update(outcomes(candidates[2:], early, proven), start.Add(testJoinAfter+time.Hour)); !slices.Equal(left, []string{early}) {
+	if _, left := state.update(lost(early, proven), start.Add(testJoinAfter+time.Hour)); !slices.Equal(left, []string{early}) {
 		t.Fatalf("after the start-up, left %v, want only the relay still on trial", left)
 	}
 }

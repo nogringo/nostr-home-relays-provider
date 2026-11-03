@@ -219,7 +219,7 @@ func (p *Provider) Round(ctx context.Context) error {
 	for _, url := range candidates {
 		if relay, ok := p.state.Relays[url]; ok {
 			heldAt[url] = relay.HeldAt
-			if relay.Passing && !relay.LastProbe.IsZero() {
+			if relay.Passing && relay.OutageSince.IsZero() && !relay.LastProbe.IsZero() {
 				passed[url] = true
 			}
 		}

@@ -52,9 +52,19 @@ func newRelayRow(relay provider.RelayStatus, status provider.Status, now time.Ti
 		row.Status = "Listed, not tested yet"
 	case relay.LastProbe.IsZero():
 		row.Status = "Not tested yet"
+	case !relay.OutageSince.IsZero():
+		row.Status, row.Error = "Brief outage", relay.LastError
+		if relay.Listed {
+			row.Status = "Listed, brief outage"
+		}
+		deadline := "at the next round"
+		if end := relay.OutageSince.Add(provider.BriefOutage); end.After(now) {
+			deadline = "within " + span(end.Sub(now))
+		}
+		row.Detail = fmt.Sprintf("Failing for %s, forgiven if it passes again %s.", span(now.Sub(relay.OutageSince)), deadline)
 	case relay.Listed && relay.OnTrial:
 		row.Status, row.Class = "Listed, on trial", "good"
-		row.Detail = fmt.Sprintf("Since %s. Its trial ends %s: until then, it leaves at its first failure.",
+		row.Detail = fmt.Sprintf("Since %s. Its trial ends %s: until then, it leaves as soon as it fails beyond a brief outage.",
 			relay.ListedAt.UTC().Format("January 2, 2006"), when(relay.TrialEndsAt, now))
 	case relay.Listed && relay.Passing:
 		row.Status, row.Class = "Listed", "good"
@@ -119,9 +129,11 @@ func rules(settings provider.Settings) string {
 		"Afterwards, a relay joins once it has passed every probe for %s, in turn: the list grows by an eighth of its size a week at most, "+
 		"so that the home relays of each user change by about one a week. "+
 		"While the list has fewer than %d relays, pinned relays join as soon as they pass, then the most named discovered ones. "+
-		"A relay listed before it passed every probe for %[4]s is on trial: it leaves at its first failure until it has. "+
-		"Any other listed relay leaves once it has failed every probe for %[6]s.",
-		discovery, every(settings.ProbeInterval), span(provider.StartUp(settings.JoinAfter)), span(settings.JoinAfter), homerelays.Count, span(settings.LeaveAfter))
+		"A relay listed before it passed every probe for %[4]s is on trial: until it has, it leaves as soon as it fails beyond a brief outage. "+
+		"Any other listed relay leaves once it has failed every probe for %[6]s. "+
+		"A run of passed probes goes on through one outage a day shorter than %[7]s, unless the relay lost the relay list it held or refuses by policy.",
+		discovery, every(settings.ProbeInterval), span(provider.StartUp(settings.JoinAfter)), span(settings.JoinAfter), homerelays.Count, span(settings.LeaveAfter),
+		span(provider.BriefOutage))
 }
 
 // every reads "Every hour" rather than "Every 1 hour".

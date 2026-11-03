@@ -40,11 +40,16 @@ type State struct {
 type Relay struct {
 	Listed   bool      `json:"listed"`
 	ListedAt time.Time `json:"listedAt,omitzero"`
-	// Listed before it passed every probe for JoinAfter: until it has, it leaves at its first failure.
+	// Listed before it passed every probe for JoinAfter: until it has, it leaves when its run of
+	// passed probes ends.
 	OnTrial bool `json:"onTrial,omitempty"`
 	Passing bool `json:"passing"`
 	// Start of the current run of passed, or failed, probes.
 	Since time.Time `json:"since"`
+	// Start of the brief outage the current run of passed probes is forgiving, zero when the last
+	// probe passed, and start of the last outage forgiven.
+	OutageSince time.Time `json:"outageSince,omitzero"`
+	ForgivenAt  time.Time `json:"forgivenAt,omitzero"`
 	// Every failed probe of the current run said the relay will keep refusing.
 	Refusing  bool      `json:"refusing,omitempty"`
 	LastProbe time.Time `json:"lastProbe"`
@@ -131,7 +136,57 @@ func (s *State) candidates() []string {
 	return union(union(s.Settings.Candidates, s.Discovered), s.listed())
 }
 
-const week = 7 * 24 * time.Hour
+const (
+	day  = 24 * time.Hour
+	week = 7 * day
+	// How long an outage a run of passed probes forgives, once a day at most: with 8 home relays per
+	// user, a relay down for an hour or two harms nobody, and one failed probe would otherwise
+	// restart a week of tests.
+	BriefOutage = 3 * time.Hour
+)
+
+// record adds the outcome of a probe to the relay's runs of passed and failed probes.
+func (r *Relay) record(outcome outcome, now time.Time) {
+	err := outcome.err
+	refusing := refuses(err)
+	switch {
+	case err == nil:
+		if !r.Passing || r.Since.IsZero() {
+			r.Passing, r.Since = true, now
+		}
+		r.OutageSince, r.Refusing = time.Time{}, false
+	case r.forgives(err, now):
+		if r.OutageSince.IsZero() {
+			r.OutageSince, r.ForgivenAt = now, now
+		}
+	case r.Passing || r.Since.IsZero():
+		// The run of failed probes starts with the outage the run of passed ones could not forgive.
+		since := now
+		if !r.OutageSince.IsZero() {
+			since = r.OutageSince
+		}
+		r.Passing, r.Since, r.Refusing, r.OutageSince = false, since, refusing && r.OutageSince.IsZero(), time.Time{}
+	default:
+		r.Refusing = r.Refusing && refusing
+	}
+	r.LastProbe, r.HeldAt, r.LastError = now, outcome.heldAt, ""
+	if err != nil {
+		r.LastError = err.Error()
+	}
+}
+
+// forgives tells whether the run of passed probes goes on through a failure: an outage shorter
+// than BriefOutage, once a day at most, but not a relay that lost our relay list or refuses.
+func (r *Relay) forgives(err error, now time.Time) bool {
+	switch {
+	case !r.Passing || r.Since.IsZero() || errors.Is(err, errLost) || refuses(err):
+		return false
+	case r.OutageSince.IsZero():
+		return now.Sub(r.ForgivenAt) >= day
+	default:
+		return now.Sub(r.OutageSince) < BriefOutage
+	}
+}
 
 // StartUp is how long a new list takes relays as soon as they pass: nobody relies on it yet, so
 // moving home relays costs nothing. Twice the join delay leaves the relays of the first days time
@@ -160,8 +215,8 @@ func (s *State) joinsThisWeek(now time.Time) int {
 // relay joins as soon as it passes. Afterwards every change moves the home relays of some users,
 // so a relay joins after passing every probe for JoinAfter, in turn under GrowthPerWeek. A list
 // shorter than homerelays.Count takes every pinned relay that passes at once, then the most named
-// discovered ones until it is full. A relay leaves after failing every probe for LeaveAfter, or at
-// its first failure while on trial.
+// discovered ones until it is full. A relay leaves after failing every probe for LeaveAfter, or as
+// soon as its run of passed probes ends while on trial.
 func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left []string) {
 	settings := s.Settings
 	candidates := s.candidates()
@@ -177,19 +232,11 @@ func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left
 			continue
 		}
 		relay := s.relay(url)
-		passing, refusing := outcome.err == nil, refuses(outcome.err)
-		if relay.Since.IsZero() || relay.Passing != passing {
-			relay.Passing, relay.Since, relay.Refusing = passing, now, refusing
-		}
-		relay.Refusing = relay.Refusing && refusing
-		relay.LastProbe, relay.HeldAt, relay.LastError = now, outcome.heldAt, ""
-		if !passing {
-			relay.LastError = outcome.err.Error()
-		}
-		if passing && now.Sub(relay.Since) >= settings.JoinAfter {
+		relay.record(outcome, now)
+		if outcome.err == nil && now.Sub(relay.Since) >= settings.JoinAfter {
 			relay.OnTrial = false
 		}
-		if relay.Listed && !passing && (relay.OnTrial || now.Sub(relay.Since) >= settings.LeaveAfter) {
+		if relay.Listed && !relay.Passing && (relay.OnTrial || now.Sub(relay.Since) >= settings.LeaveAfter) {
 			relay.Listed, relay.ListedAt, relay.OnTrial = false, time.Time{}, false
 			left = append(left, url)
 		}

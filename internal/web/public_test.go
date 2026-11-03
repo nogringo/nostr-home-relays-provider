@@ -7,12 +7,29 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatjaf.com/nostr"
 	"fiatjaf.com/nostr/nip19"
 
 	"nostr-home-relays-provider/internal/homerelays"
+	"nostr-home-relays-provider/internal/provider"
 )
+
+func TestRelayRowShowsABriefOutage(t *testing.T) {
+	now := time.Now()
+	relay := provider.RelayStatus{URL: "wss://a.example.com"}
+	relay.Listed, relay.Passing, relay.LastError = true, true, "connect: connection refused"
+	relay.Since, relay.LastProbe, relay.OutageSince = now.Add(-48*time.Hour), now, now.Add(-time.Hour)
+
+	row := newRelayRow(relay, provider.Status{}, now)
+	if row.Status != "Listed, brief outage" || row.Detail != "Failing for 1 hour, forgiven if it passes again within 2 hours." || row.Error != relay.LastError {
+		t.Fatalf("row %+v", row)
+	}
+	if rules := rules(provider.DefaultSettings()); !strings.Contains(rules, "one outage a day shorter than 3 hours") {
+		t.Fatalf("rules %q", rules)
+	}
+}
 
 func TestListJSONServesTheSignedList(t *testing.T) {
 	ts := newTestSite(t, nil)

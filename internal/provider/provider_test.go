@@ -321,7 +321,9 @@ func TestStatusTellsWhenARelayJoinsOrLeaves(t *testing.T) {
 	}
 	proven := start.Add(testJoinAfter)
 	p.state.update(outcomes(candidates[:8]), proven)
-	p.state.update(outcomes(candidates[1:9], candidates[0]), proven.Add(time.Hour))
+	lost := outcomes(candidates[1:9])
+	lost[candidates[0]] = outcome{err: errLost}
+	p.state.update(lost, proven.Add(time.Hour))
 
 	byURL := statuses()
 	if got := byURL[candidates[0]].LeavesAt; !got.Equal(proven.Add(time.Hour + testLeaveAfter)) {

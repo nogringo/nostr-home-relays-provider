@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ const (
 	probeTimeout   = 20 * time.Second
 	requestTimeout = 10 * time.Second
 )
+
+var errLost = errors.New("lost the relay list it had accepted")
 
 // probe checks that a relay keeps and serves relay lists from anyone, without auth: it must
 // still serve the newest relay list of ours it was seen with, and accept and serve the current
@@ -35,30 +38,34 @@ func probe(ctx context.Context, url string, relayList nostr.Event, heldAt nostr.
 	}
 	var lost error
 	if heldAt > 0 && (served == nil || served.CreatedAt < heldAt) {
-		lost = errors.New("lost the relay list it had accepted")
+		lost = errLost
 	}
 	if served != nil && served.ID == relayList.ID {
 		return relayList.CreatedAt, lost
 	}
+	if served != nil {
+		heldAt = max(heldAt, served.CreatedAt)
+	}
 
+	// A failure keeps what the relay was seen holding, for the next probe to check, and a lost list outweighs it.
 	if err := publish(ctx, relay, relayList); err != nil {
-		return 0, err
+		return heldAt, cmp.Or(lost, err)
 	}
 	// Some relays index what they accept with a short delay.
 	for attempt := 1; ; attempt++ {
 		served, err := newest(ctx, relay, filter)
 		if err != nil {
-			return 0, err
+			return heldAt, cmp.Or(lost, err)
 		}
 		if served != nil && served.ID == relayList.ID {
 			return relayList.CreatedAt, lost
 		}
 		if attempt == 3 {
-			return 0, errors.New("accepted the relay list but does not serve it")
+			return heldAt, cmp.Or(lost, errors.New("accepted the relay list but does not serve it"))
 		}
 		select {
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			return heldAt, cmp.Or(lost, ctx.Err())
 		case <-time.After(time.Second):
 		}
 	}

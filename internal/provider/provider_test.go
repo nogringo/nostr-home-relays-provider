@@ -115,10 +115,17 @@ func TestAdoptTakesOverThePublishedList(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if first.state.StartUpEnds.IsZero() {
+		t.Fatal("a new list has no start-up")
+	}
+
 	second := testProvider(t, key, candidates)
 	second.adopt(context.Background())
 	if second.state.List == nil || second.state.List.ID != first.state.List.ID {
 		t.Fatalf("adopted %v", second.state.List)
+	}
+	if err := second.Round(context.Background()); err != nil || !second.state.StartUpEnds.IsZero() {
+		t.Fatalf("a list taken over is already in use, so it has no start-up: %v %v", second.state.StartUpEnds, err)
 	}
 	if !slices.Equal(second.state.listed(), first.state.listed()) {
 		t.Fatalf("listed %v, want %v", second.state.listed(), first.state.listed())

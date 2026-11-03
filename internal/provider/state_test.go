@@ -266,3 +266,26 @@ func TestGrowthPerWeek(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateLetsANewListGrowWithoutLimit(t *testing.T) {
+	pinned := relayURLs(16)
+	state := testState(pinned)
+	state.StartUpEnds = start.Add(StartUp(testJoinAfter))
+	state.update(outcomes(pinned), start)
+	waiting := []string{"wss://a.example.com", "wss://b.example.com", "wss://c.example.com", "wss://d.example.com", "wss://e.example.com"}
+	state.Discovered = waiting
+	all := append(slices.Clone(pinned), waiting...)
+	state.update(outcomes(all), start.Add(time.Hour))
+
+	if joined, _ := state.update(outcomes(all), start.Add(time.Hour+testJoinAfter)); !slices.Equal(joined, waiting) {
+		t.Fatalf("joined %v during the start-up", joined)
+	}
+
+	late := "wss://late.example.com"
+	state.Discovered = append(state.Discovered, late)
+	all = append(all, late)
+	state.update(outcomes(all), state.StartUpEnds.Add(-time.Hour))
+	if joined, _ := state.update(outcomes(all), state.StartUpEnds.Add(-time.Hour+testJoinAfter)); len(state.Joins) != 1 || !slices.Equal(joined, []string{late}) {
+		t.Fatalf("after the start-up: joined %v, joins %v", joined, state.Joins)
+	}
+}

@@ -29,6 +29,9 @@ type State struct {
 	Forgotten map[string]time.Time `json:"forgotten,omitempty"`
 	// When relays joined a full list in the last week, which GrowthPerWeek limits.
 	Joins []time.Time `json:"joins,omitempty"`
+	// End of the start-up of a list this provider created: until then, relays join without waiting
+	// their turn. Zero for a list taken over, which is already in use.
+	StartUpEnds time.Time `json:"startUpEnds,omitzero"`
 	// The home-relays list last signed, and the provider's own relay list, which is the probe.
 	List      *nostr.Event `json:"list,omitempty"`
 	RelayList *nostr.Event `json:"relayList,omitempty"`
@@ -126,6 +129,12 @@ func (s *State) candidates() []string {
 
 const week = 7 * 24 * time.Hour
 
+// StartUp is how long a new list grows without limit: nobody relies on it yet, so moving home
+// relays costs nothing. Twice the join delay lets the relays discovered in the first days join too.
+func StartUp(joinAfter time.Duration) time.Duration {
+	return 2 * joinAfter
+}
+
 // GrowthPerWeek is how many relays may join a list of listed relays in a week: an eighth of it, so
 // that the home relays of each user change by about one a week, and clients keep up.
 func GrowthPerWeek(listed int) int {
@@ -140,7 +149,7 @@ func (s *State) joinsThisWeek(now time.Time) int {
 
 // update records a round of probes and moves relays on and off the list. Every change moves the
 // home relays of some users, so a relay joins after passing every probe for JoinAfter, in turn
-// under GrowthPerWeek, and leaves after failing every probe for LeaveAfter. A list shorter than
+// under GrowthPerWeek once the start-up is over, and leaves after failing every probe for LeaveAfter. A list shorter than
 // homerelays.Count takes every pinned relay that passes at once, then the most named discovered
 // ones until it is full.
 func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left []string) {
@@ -186,6 +195,7 @@ func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left
 		pinned := slices.Contains(settings.Candidates, url)
 		switch {
 		case (pinned && short) || (!pinned && listed < homerelays.Count):
+		case now.Sub(relay.Since) >= settings.JoinAfter && now.Before(s.StartUpEnds):
 		case now.Sub(relay.Since) >= settings.JoinAfter && joins < GrowthPerWeek(listed):
 			s.Joins = append(s.Joins, now)
 			joins++

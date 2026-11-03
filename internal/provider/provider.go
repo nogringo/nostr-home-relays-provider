@@ -426,9 +426,11 @@ type Status struct {
 	NextRound    time.Time
 	Running      bool
 	DiscoveredAt time.Time
-	// How many relays may join the list each week, and how many more this week.
+	// How many relays may join the list each week, and how many more this week. The limit starts
+	// when the start-up ends.
 	GrowthPerWeek int
 	JoinsLeft     int
+	StartUpEnds   time.Time
 	// Most probes of the last round failed, so its results were dropped.
 	Ignored bool
 }
@@ -471,6 +473,7 @@ func (p *Provider) Status() Status {
 		}
 	}
 	status.JoinsLeft = max(0, status.GrowthPerWeek-joins)
+	status.StartUpEnds = p.state.StartUpEnds
 	for _, url := range p.state.candidates() {
 		relay := RelayStatus{
 			URL:        url,
@@ -553,6 +556,9 @@ func (p *Provider) signList() error {
 	event, err := p.sign(homerelays.Kind, tags, p.state.List)
 	if err != nil {
 		return err
+	}
+	if p.state.List == nil {
+		p.state.StartUpEnds = time.Now().Add(StartUp(p.state.Settings.JoinAfter))
 	}
 	p.state.List = &event
 	return nil

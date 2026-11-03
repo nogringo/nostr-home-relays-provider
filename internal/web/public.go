@@ -36,6 +36,9 @@ type relayRow struct {
 func newRelaysView(status provider.Status, admin bool) relaysView {
 	now := time.Now()
 	view := relaysView{Admin: admin, Rules: rules(status.Settings)}
+	if status.StartUpEnds.After(now) {
+		view.Rules += " The list is new, so until " + status.StartUpEnds.UTC().Format("January 2") + " relays join without waiting their turn."
+	}
 	for _, relay := range status.Relays {
 		view.Relays = append(view.Relays, newRelayRow(relay, status, now))
 	}
@@ -57,7 +60,7 @@ func newRelayRow(relay provider.RelayStatus, status provider.Status, now time.Ti
 	case relay.Listed:
 		row.Status, row.Class, row.Error = "Listed, failing", "bad", relay.LastError
 		row.Detail = fmt.Sprintf("Failing for %s, leaves %s if it keeps failing.", span(now.Sub(relay.Since)), when(relay.LeavesAt, now))
-	case relay.Passing && !relay.JoinsAt.After(now) && status.JoinsLeft == 0:
+	case relay.Passing && !relay.JoinsAt.After(now) && status.JoinsLeft == 0 && !status.StartUpEnds.After(now):
 		row.Status = "Waiting"
 		row.Detail = fmt.Sprintf("Passing for %s. Joins in turn: the list grows by %s a week.", span(now.Sub(relay.Since)), plural(status.GrowthPerWeek, "relay"))
 	case relay.Passing:
@@ -108,10 +111,11 @@ func rules(settings provider.Settings) string {
 	}
 	return fmt.Sprintf("%s %s, it publishes its own relay list to each candidate and reads it back, without auth. "+
 		"A relay joins the list once it has passed every probe for %s, in turn: the list grows by an eighth of its size a week at most, "+
-		"so that the home relays of each user change by about one a week. While the list has fewer than %d relays, "+
+		"so that the home relays of each user change by about one a week. A new list grows without that limit for its first %s. "+
+		"While the list has fewer than %d relays, "+
 		"pinned relays join as soon as they pass, then the most named discovered ones. "+
 		"A listed relay leaves once it has failed every probe for %s.",
-		discovery, every(settings.ProbeInterval), span(settings.JoinAfter), homerelays.Count, span(settings.LeaveAfter))
+		discovery, every(settings.ProbeInterval), span(settings.JoinAfter), span(provider.StartUp(settings.JoinAfter)), homerelays.Count, span(settings.LeaveAfter))
 }
 
 // every reads "Every hour" rather than "Every 1 hour".

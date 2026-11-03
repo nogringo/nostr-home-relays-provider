@@ -24,6 +24,7 @@ Every hour, the provider probes each candidate with its own relay list (kind 100
 Each change to the list moves the home relays of some users, so the list changes slowly:
 
 - A relay joins after passing every probe for 7 days, in turn: the list grows by an eighth of its size a week at most, so that the home relays of each user change by about one a week. The most named relays join first.
+- A new list grows without that limit for its first 14 days (twice the join delay): nobody relies on it yet, so moving home relays costs nothing, and the list reaches its full size in about a week. A list taken over after a lost state is already in use, so it keeps the limit.
 - A listed relay leaves after failing every probe for 3 days.
 - While the list has fewer than 8 relays, the pinned relays join as soon as they pass, then the most named discovered ones until it has 8. On first start, every pinned relay that passes is listed.
 - A round where more than half of the probes fail is ignored: the provider is more likely offline than the relays.

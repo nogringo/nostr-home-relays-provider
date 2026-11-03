@@ -1,0 +1,168 @@
+package web
+
+import (
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"fiatjaf.com/nostr/nip19"
+
+	"nostr-home-relays-provider/internal/homerelays"
+	"nostr-home-relays-provider/internal/provider"
+)
+
+type overviewData struct {
+	page
+	relaysView
+	Listed         int
+	Round          string
+	Npub           string
+	Naddr          string
+	JoinAfter      string
+	Candidate      string
+	CandidateError string
+	RemoveError    string
+}
+
+func (s *Site) overview(w http.ResponseWriter, r *http.Request) {
+	s.renderOverview(w, http.StatusOK, overviewData{})
+}
+
+func (s *Site) renderOverview(w http.ResponseWriter, status int, data overviewData) {
+	state := s.Provider.Status()
+	data.page = s.page("Relays", "overview")
+	data.relaysView = newRelaysView(state, true)
+	data.Npub, data.Naddr = nip19.EncodeNpub(state.PubKey), s.Provider.Naddr()
+	data.JoinAfter = span(state.Settings.JoinAfter)
+	if state.List != nil {
+		data.Listed = len(homerelays.Candidates(*state.List))
+	}
+	switch {
+	case state.Running:
+		data.Round = "A round is running."
+	case state.LastRound.IsZero() || !state.NextRound.After(time.Now()):
+		data.Round = "A round starts now."
+	default:
+		data.Round = "Last round " + ago(state.LastRound) + ", next one " + ago(state.NextRound) + "."
+	}
+	if state.Ignored && !state.Running {
+		data.Round += " The last round was ignored: most probes failed, so the provider itself is likely offline."
+	}
+	s.render(w, status, "overview", data)
+}
+
+func (s *Site) round(w http.ResponseWriter, r *http.Request) {
+	s.Provider.RunNow()
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (s *Site) addCandidate(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.PostFormValue("url"))
+	if _, err := s.Provider.AddCandidate(raw); err != nil {
+		s.renderOverview(w, http.StatusBadRequest, overviewData{Candidate: raw, CandidateError: sentence(err.Error())})
+		return
+	}
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (s *Site) removeCandidate(w http.ResponseWriter, r *http.Request) {
+	if err := s.Provider.RemoveCandidate(r.PostFormValue("url")); err != nil {
+		s.renderOverview(w, http.StatusBadRequest, overviewData{RemoveError: sentence(err.Error())})
+		return
+	}
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+type settingsData struct {
+	page
+	ProbeInterval string
+	JoinAfter     string
+	LeaveAfter    string
+	PublishRelays string
+	Errors        map[string]string
+	Admin         string
+	AdminFromEnv  bool
+}
+
+func (s *Site) settings(w http.ResponseWriter, r *http.Request) {
+	settings := s.Provider.Status().Settings
+	s.renderSettings(w, http.StatusOK, settingsData{
+		ProbeInterval: amount(settings.ProbeInterval, time.Minute),
+		JoinAfter:     amount(settings.JoinAfter, time.Hour),
+		LeaveAfter:    amount(settings.LeaveAfter, time.Hour),
+		PublishRelays: strings.Join(settings.PublishRelays, "\n"),
+	})
+}
+
+func (s *Site) saveSettings(w http.ResponseWriter, r *http.Request) {
+	form := settingsData{
+		ProbeInterval: strings.TrimSpace(r.PostFormValue("probe_interval")),
+		JoinAfter:     strings.TrimSpace(r.PostFormValue("join_after")),
+		LeaveAfter:    strings.TrimSpace(r.PostFormValue("leave_after")),
+		PublishRelays: strings.TrimSpace(r.PostFormValue("publish_relays")),
+		Errors:        map[string]string{},
+	}
+	settings := s.Provider.Status().Settings
+
+	var ok bool
+	if settings.ProbeInterval, ok = parseAmount(form.ProbeInterval, time.Minute); !ok || settings.ProbeInterval < provider.MinProbeInterval {
+		form.Errors["probe_interval"] = "Enter a number of minutes, 1 or more."
+	}
+	if settings.JoinAfter, ok = parseAmount(form.JoinAfter, time.Hour); !ok {
+		form.Errors["join_after"] = "Enter a number of hours above 0."
+	}
+	if settings.LeaveAfter, ok = parseAmount(form.LeaveAfter, time.Hour); !ok {
+		form.Errors["leave_after"] = "Enter a number of hours above 0."
+	}
+	var err error
+	if settings.PublishRelays, err = provider.ParseRelays(form.PublishRelays); err != nil {
+		form.Errors["publish_relays"] = "Enter one wss:// URL per line: " + sentence(err.Error())
+	}
+	if len(form.Errors) > 0 {
+		s.renderSettings(w, http.StatusBadRequest, form)
+		return
+	}
+
+	if err := s.Provider.SetSettings(settings); err != nil {
+		http.Error(w, "failed to save the settings: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.Log.Printf("settings changed")
+	http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
+}
+
+func (s *Site) renderSettings(w http.ResponseWriter, status int, data settingsData) {
+	data.page = s.page("Settings", "settings")
+	data.AdminFromEnv = s.AdminPubKey != nil
+	if admin, ok := s.admin(); ok {
+		data.Admin = nip19.EncodeNpub(admin)
+	}
+	s.render(w, status, "settings", data)
+}
+
+func amount(d, unit time.Duration) string {
+	return strconv.FormatFloat(float64(d)/float64(unit), 'f', -1, 64)
+}
+
+// parseAmount reads a positive number of units, such as 1.5 hours.
+func parseAmount(value string, unit time.Duration) (time.Duration, bool) {
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil || n <= 0 || math.IsInf(n, 0) || n*float64(unit) > math.MaxInt64 {
+		return 0, false
+	}
+	return time.Duration(n * float64(unit)).Round(time.Second), true
+}
+
+// sentence capitalizes an error message and ends it with a period, to show it on a page.
+func sentence(message string) string {
+	if message == "" {
+		return ""
+	}
+	message = strings.ToUpper(message[:1]) + message[1:]
+	if !strings.HasSuffix(message, ".") {
+		message += "."
+	}
+	return message
+}

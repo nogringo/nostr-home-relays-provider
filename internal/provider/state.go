@@ -15,6 +15,11 @@ import (
 )
 
 type State struct {
+	// nil until the first start, which takes them from the configuration.
+	Settings      *Settings     `json:"settings,omitempty"`
+	Admin         *nostr.PubKey `json:"admin,omitempty"`
+	SessionSecret []byte        `json:"sessionSecret,omitempty"`
+
 	Relays map[string]*Relay `json:"relays"`
 	// The home-relays list last signed, and the provider's own relay list, which is the probe.
 	List      *nostr.Event `json:"list,omitempty"`
@@ -22,8 +27,9 @@ type State struct {
 }
 
 type Relay struct {
-	Listed  bool `json:"listed"`
-	Passing bool `json:"passing"`
+	Listed   bool      `json:"listed"`
+	ListedAt time.Time `json:"listedAt,omitzero"`
+	Passing  bool      `json:"passing"`
 	// Start of the current run of passed, or failed, probes.
 	Since     time.Time `json:"since"`
 	LastProbe time.Time `json:"lastProbe"`
@@ -120,7 +126,7 @@ func (s *State) update(candidates []string, outcomes map[string]outcome, now tim
 			relay.LastError = outcome.err.Error()
 		}
 		if relay.Listed && !passing && now.Sub(relay.Since) >= leaveAfter {
-			relay.Listed = false
+			relay.Listed, relay.ListedAt = false, time.Time{}
 			left = append(left, url)
 		}
 	}
@@ -131,7 +137,7 @@ func (s *State) update(candidates []string, outcomes map[string]outcome, now tim
 			continue
 		}
 		if relay := s.Relays[url]; !relay.Listed && (short || now.Sub(relay.Since) >= joinAfter) {
-			relay.Listed = true
+			relay.Listed, relay.ListedAt = true, now
 			joined = append(joined, url)
 		}
 	}

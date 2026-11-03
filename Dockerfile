@@ -22,6 +22,8 @@ COPY --from=builder /app/provider /app/provider
 
 RUN mkdir -p /app/data && chown -R provider:provider /app/data
 
+EXPOSE 3335
+
 USER provider
 
 VOLUME ["/app/data"]

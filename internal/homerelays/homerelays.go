@@ -57,6 +57,17 @@ func Distance(npub, relayURL string) [32]byte {
 	return distance
 }
 
+// Candidates returns the relays a home-relays list names, normalized, skipping invalid ones.
+func Candidates(list nostr.Event) []string {
+	var candidates []string
+	for tag := range list.Tags.FindAll("relay") {
+		if url, err := Normalize(tag[1]); err == nil && !slices.Contains(candidates, url) {
+			candidates = append(candidates, url)
+		}
+	}
+	return candidates
+}
+
 // Of returns the home relays of pubkey among normalized candidates, closest first.
 func Of(pubkey nostr.PubKey, candidates []string) []string {
 	npub := nip19.EncodeNpub(pubkey)

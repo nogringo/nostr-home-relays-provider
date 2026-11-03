@@ -2,6 +2,8 @@ services:
   home-relays-provider:
     image: ghcr.io/nogringo/nostr-home-relays-provider:main
     container_name: nostr-home-relays-provider
+    ports:
+      - "${PORT:-3335}:3335"
     volumes:
       - data:/app/data
     env_file:

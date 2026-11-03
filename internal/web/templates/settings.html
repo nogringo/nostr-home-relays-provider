@@ -1,0 +1,35 @@
+{{define "content"}}<h1>Settings</h1>
+<form class="settings" method="post" action="/admin/settings" novalidate>
+<div class="field">
+<label for="probe-interval">Probe interval, in minutes</label>
+<p class="help" id="probe-interval-help">How often every candidate is tested.</p>
+<input id="probe-interval" name="probe_interval" value="{{.ProbeInterval}}" inputmode="decimal" aria-describedby="probe-interval-help">
+{{with index .Errors "probe_interval"}}<p class="error">{{.}}</p>{{end}}
+</div>
+<div class="field">
+<label for="join-after">Join after, in hours</label>
+<p class="help" id="join-after-help">How long a relay must pass every probe to join a list of 8 relays or more. A shorter list takes a relay as soon as it passes. Each change moves the home relays of some users, so keep it long.</p>
+<input id="join-after" name="join_after" value="{{.JoinAfter}}" inputmode="decimal" aria-describedby="join-after-help">
+{{with index .Errors "join_after"}}<p class="error">{{.}}</p>{{end}}
+</div>
+<div class="field">
+<label for="leave-after">Leave after, in hours</label>
+<p class="help" id="leave-after-help">How long a listed relay must fail every probe to leave the list.</p>
+<input id="leave-after" name="leave_after" value="{{.LeaveAfter}}" inputmode="decimal" aria-describedby="leave-after-help">
+{{with index .Errors "leave_after"}}<p class="error">{{.}}</p>{{end}}
+</div>
+<div class="field">
+<label for="publish-relays">Publish relays</label>
+<p class="help" id="publish-relays-help">Relays that get the list besides the listed ones, one per line. They are also the hints of the list's address.</p>
+<textarea id="publish-relays" name="publish_relays" rows="4" placeholder="wss://relay.example.com" autocapitalize="off" spellcheck="false" aria-describedby="publish-relays-help">{{.PublishRelays}}</textarea>
+{{with index .Errors "publish_relays"}}<p class="error">{{.}}</p>{{end}}
+</div>
+<button class="primary">Save settings</button>
+</form>
+
+<section>
+<h2>Admin</h2>
+<p class="url">{{.Admin}}</p>
+<p class="note">{{if .AdminFromEnv}}Set by PROVIDER_ADMIN_PUBKEY. Change that variable to hand the provider to another key.{{else}}Claimed through the setup link. Set PROVIDER_ADMIN_PUBKEY to hand the provider to another key.{{end}}</p>
+</section>
+{{end}}

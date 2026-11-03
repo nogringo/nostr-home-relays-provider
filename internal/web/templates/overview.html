@@ -1,0 +1,26 @@
+{{define "content"}}<section class="summary">
+<h1 class="headline">{{.Listed}} relays listed</h1>
+<p class="note">{{.Round}}</p>
+<form method="post" action="/admin/round"><button>Run a round now</button></form>
+</section>
+
+<section>
+<h2>Candidates</h2>
+{{with .RemoveError}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{template "relays" .}}
+<h3>Add a candidate</h3>
+<form class="copy" method="post" action="/admin/candidates" novalidate>
+<label class="visually-hidden" for="candidate">Relay URL</label>
+<input id="candidate" name="url" value="{{.Candidate}}" placeholder="wss://relay.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="candidate-help">
+<button>Add</button>
+</form>
+{{with .CandidateError}}<p class="error" role="alert">{{.}}</p>{{end}}
+<p class="help" id="candidate-help">It is tested at once. It joins the list right away while the list has fewer than 8 relays, otherwise once it has passed every probe for {{.JoinAfter}}.</p>
+</section>
+
+<section>
+<h2>Provider</h2>
+<p class="url">{{.Npub}}</p>
+<p class="note">Signs the list, published at <span class="url">{{.Naddr}}</span>.</p>
+</section>
+{{end}}

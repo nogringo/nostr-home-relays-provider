@@ -1,0 +1,31 @@
+{{define "content"}}<section class="lookup">
+<h1>Find anyone's relay list from their pubkey</h1>
+<p class="lede">Every client that uses this list computes the same {{.Count}} home relays for a pubkey, where its relay list (NIP-65) is kept. Enter a pubkey to see its home relays.</p>
+<form class="search" method="get" action="/" data-search>
+<label class="visually-hidden" for="q">npub, hex pubkey or NIP-05 address</label>
+<input id="q" name="q" value="{{.Query}}" placeholder="npub, hex pubkey or name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+<button class="primary">Show home relays</button>
+</form>
+<p class="search-status{{if .Error}} error{{end}}" data-search-status role="status">{{.Error}}</p>
+</section>
+
+<section>
+<h2>Use this list</h2>
+{{if .HasList}}<p class="note">{{.Listed}} relays, published {{ago .Published}}. Point your client to this address:</p>
+{{else}}<p class="note">No list is published yet: the provider is testing its candidates. The list will be at this address:</p>{{end}}
+<div class="copy">
+<input class="url" value="{{.Naddr}}" readonly aria-label="Address of the list" data-copy-source>
+<button data-copy>Copy</button>
+</div>
+<p class="note">Without Nostr, <a href="/list.json">/list.json</a> serves the same signed event. Check its signature against <span class="url">{{.Npub}}</span>.</p>
+{{with .Event}}<details>
+<summary>Show the event</summary>
+<pre class="event">{{.}}</pre>
+</details>{{end}}
+</section>
+
+<section>
+<h2>Relays</h2>
+{{template "relays" .}}
+</section>
+{{end}}

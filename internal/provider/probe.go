@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -89,6 +90,11 @@ func fetchNewest(ctx context.Context, url string, filter nostr.Filter) (*nostr.E
 func connect(ctx context.Context, url string) (*nostr.Relay, error) {
 	relay := nostr.NewRelay(ctx, url, nostr.RelayOptions{NoticeHandler: func(*nostr.Relay, string) {}})
 	if err := relay.Connect(ctx); err != nil {
+		// The library wraps the network error in three messages that repeat the URL.
+		var network *net.OpError
+		if errors.As(err, &network) {
+			err = network
+		}
 		return nil, fmt.Errorf("connect: %w", err)
 	}
 	return relay, nil

@@ -91,4 +91,7 @@ func TestProbeKeepsWhatItKnewWhenTheRelayIsUnreachable(t *testing.T) {
 	if err == nil || heldAt != 1234 {
 		t.Fatalf("got %v, %v", heldAt, err)
 	}
+	if message := err.Error(); !strings.Contains(message, "connection refused") || strings.Contains(message, "error opening websocket") {
+		t.Fatalf("expected the network error alone, got %q", message)
+	}
 }

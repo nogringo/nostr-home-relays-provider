@@ -35,7 +35,28 @@ or, from source:
 go run ./cmd/provider
 ```
 
-On start, the provider logs its npub and the naddr of the list. Clients find the list at `36205:<provider pubkey>:home-relays`.
+On start, the provider logs its npub and the naddr of the list, and serves its pages on port 3335.
+
+## Without Nostr
+
+- `/list.json` serves the signed list. Check its signature against the provider's pubkey before trusting it: HTTP only carries it.
+- `/<npub>.json` serves the home relays of a pubkey, computed from the list, with the id of the list they come from.
+
+Both answer any origin (CORS) and send an `ETag`, so a client can poll them cheaply.
+
+## Visitors
+
+The home page shows the list, the address to point a client to, and every candidate with the result of its probes: since when a relay is listed, when a tested relay joins, when a failing one leaves. Entering an npub, a hex pubkey or a NIP-05 address shows its home relays at `/<npub>`.
+
+## Admin
+
+The admin interface is at `/admin`. On first start, the provider logs a one-time setup link: open it and sign with a NIP-07 browser extension to become the admin. To set the admin in advance instead, set `PROVIDER_ADMIN_PUBKEY`.
+
+The admin adds and removes candidates, runs a round at once, and changes the probe interval, the join and leave delays and the publish relays. An added relay is tested at once, then joins by the rules above: there is no way to force a relay onto the list, since that would skip the test the stability of the list relies on. A removed relay leaves at once.
+
+The settings are kept in the state file. The variables that set them are read on first start only.
+
+Behind a reverse proxy that rewrites the `Host` header, set `PROVIDER_URL` to the public URL, otherwise the sign-in is refused as coming from another site.
 
 ## Configuration
 
@@ -43,13 +64,17 @@ Every variable is optional. Durations use Go's format, such as `90m` or `168h`.
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `PROVIDER_ADDR` | `:3335` | HTTP listen address of the pages and the admin. |
+| `PROVIDER_URL` | empty | Public URL, for example `https://home.example.com`. Used for the setup link and the sign-in behind a proxy. |
+| `PROVIDER_NAME` | `Home relays` | Name shown on the pages. |
 | `PROVIDER_SECRET_KEY` | empty | Provider key, nsec or hex. Without it, a key is generated on first start and kept in `secret.key` in the data directory. |
-| `PROVIDER_CANDIDATES` | the 16 relays of the spec's example | Relays the list is chosen from, separated by commas or spaces. |
-| `PROVIDER_PUBLISH_RELAYS` | empty | Relays to publish the list on besides the listed ones. Also the hints of the logged naddr. |
-| `PROVIDER_PROBE_INTERVAL` | `1h` | Time between two rounds of probes. |
-| `PROVIDER_JOIN_AFTER` | `168h` | How long a relay must pass every probe to join a list of 8 relays or more. |
-| `PROVIDER_LEAVE_AFTER` | `72h` | How long a listed relay must fail every probe to leave the list. |
-| `PROVIDER_DATA_PATH` | `./data` | Directory of `state.json` (relay history, signed events) and `secret.key`. |
+| `PROVIDER_ADMIN_PUBKEY` | empty | Admin pubkey, npub or hex. Without it, the first person to open the setup link from the log becomes the admin. |
+| `PROVIDER_DATA_PATH` | `./data` | Directory of `state.json` (settings, relay history, signed events) and `secret.key`. |
+| `PROVIDER_CANDIDATES` | the 16 relays of the spec's example | First start only. Relays the list is chosen from, separated by commas or spaces. |
+| `PROVIDER_PUBLISH_RELAYS` | empty | First start only. Relays to publish the list on besides the listed ones. Also the hints of the logged naddr. |
+| `PROVIDER_PROBE_INTERVAL` | `1h` | First start only. Time between two rounds of probes, at least `1m`. |
+| `PROVIDER_JOIN_AFTER` | `168h` | First start only. How long a relay must pass every probe to join a list of 8 relays or more. |
+| `PROVIDER_LEAVE_AFTER` | `72h` | First start only. How long a listed relay must fail every probe to leave the list. |
 
 ## Tests
 

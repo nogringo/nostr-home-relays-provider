@@ -1,0 +1,25 @@
+{{define "content"}}<form class="search compact" method="get" action="/" data-search>
+<label class="visually-hidden" for="q">npub, hex pubkey or NIP-05 address</label>
+<input id="q" name="q" placeholder="Another pubkey: npub, hex or name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+<button>Show</button>
+</form>
+<p class="search-status" data-search-status role="status"></p>
+
+<h1>Home relays</h1>
+<p class="pubkey url">{{.Npub}}</p>
+<p class="muted url">{{.Hex}}</p>
+{{if .Home}}
+<p class="note">Computed from the list published {{ago .Published}}. Clients keep this user's relay list on these relays, and look for it there.</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th class="num">#</th><th>Relay</th><th>Distance</th></tr></thead>
+<tbody>{{range .Home}}<tr><td class="num">{{.Rank}}</td><td class="url">{{.URL}}</td><td class="hash">{{.Distance}}</td></tr>{{end}}</tbody>
+</table>
+</div>
+<p class="note">The distance is sha256(npub) XOR sha256(relay URL). The home relays are the {{len .Home}} relays of the list closest to the pubkey. <a href="/{{.Npub}}.json">The same in JSON</a>, to use without Nostr.</p>
+{{else if .HasList}}
+<p class="note">The list names no relay yet.</p>
+{{else}}
+<p class="note">No list is published yet, so there are no home relays to compute.</p>
+{{end}}
+{{end}}

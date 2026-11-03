@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fiatjaf.com/nostr"
+	"fiatjaf.com/nostr/eventstore"
 	"fiatjaf.com/nostr/eventstore/slicestore"
 	"fiatjaf.com/nostr/khatru"
 	"fiatjaf.com/nostr/nip19"
@@ -366,9 +367,22 @@ func startTestRelay(t *testing.T) *httptest.Server {
 	relay := khatru.NewRelay()
 	relay.Log = log.New(io.Discard, "", 0)
 	relay.UseEventstore(store, 500)
+	relay.StoreEvent = withoutBroadcast(relay.StoreEvent)
+	relay.ReplaceEvent = withoutBroadcast(relay.ReplaceEvent)
 	server := httptest.NewServer(relay)
 	t.Cleanup(server.Close)
 	return server
+}
+
+// withoutBroadcast reports saved events as duplicates so khatru skips the broadcast, which races
+// with a CLOSE on the same connection (khatru listener.go). The provider only reads stored events.
+func withoutBroadcast(save func(context.Context, nostr.Event) error) func(context.Context, nostr.Event) error {
+	return func(ctx context.Context, event nostr.Event) error {
+		if err := save(ctx, event); err != nil {
+			return err
+		}
+		return eventstore.ErrDupEvent
+	}
 }
 
 func (ts *testSite) loginEvent(t *testing.T, sk nostr.SecretKey, createdAt nostr.Timestamp) nostr.Event {

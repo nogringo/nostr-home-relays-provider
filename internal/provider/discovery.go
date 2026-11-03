@@ -87,14 +87,17 @@ func (p *Provider) Discover(ctx context.Context) error {
 	}
 
 	p.mu.Lock()
-	added, dropped := p.state.discover(monitors, time.Now())
+	added, dropped, left := p.state.discover(monitors, time.Now())
 	found := len(p.state.Discovered)
-	err := p.state.save(p.statePath)
+	err := p.commit()
 	p.mu.Unlock()
 	if err != nil {
 		return err
 	}
 
+	for _, url := range left {
+		p.log.Printf("%s left the list: another relay holds its host", url)
+	}
 	if enabled {
 		p.log.Printf("discovery: %d monitors reported on %d relays, read on %d monitor relays, %d candidates found (%d new, %d dropped)",
 			len(seen), len(reports), len(sources), found, len(added), len(dropped))
@@ -166,4 +169,12 @@ func publicRelay(raw string) bool {
 		}
 	}
 	return true
+}
+
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return u.Hostname()
 }

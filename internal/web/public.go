@@ -233,6 +233,7 @@ func rules(settings provider.Settings) []string {
 		rules = []string{
 			fmt.Sprintf("Once a day, the provider reads the relay reports (NIP-66) that monitors published in the last day, "+
 				"and makes candidates of the %d relays seen by the most monitors, at least %s each.", settings.MaxDiscovered, plural(settings.MinMonitors, "monitor")),
+			"Discovery keeps one relay per host, so that a relay that answers on any path takes one place: a pinned relay holds its host, then a listed one, then the one seen by the most monitors.",
 			fmt.Sprintf("A discovered relay is dropped for %s once it has failed every probe for %s, "+
 				"or refused every probe for %s because it asks for payment, auth or proof of work, blocks the provider, or its domain does not exist.",
 				span(provider.RediscoverAfter), span(provider.ForgetAfter), span(provider.ForgetRefusingAfter)),

@@ -212,7 +212,7 @@ func TestDiscoverKeepsThePublicRelaysSeenByTheMostMonitors(t *testing.T) {
 		"wss://hidden.onion":         10,
 	}
 
-	added, _ := state.discover(monitors, start)
+	added, _, _ := state.discover(monitors, start)
 	want := []string{"wss://first.example.com", "wss://second.example.com"}
 	if !slices.Equal(state.Discovered, want) || !slices.Equal(added, want) {
 		t.Fatalf("discovered %v, added %v", state.Discovered, added)
@@ -222,7 +222,7 @@ func TestDiscoverKeepsThePublicRelaysSeenByTheMostMonitors(t *testing.T) {
 	}
 
 	state.Settings.MaxDiscovered = 0
-	if _, dropped := state.discover(monitors, start.Add(24*time.Hour)); !slices.Equal(dropped, want) || state.Relays[want[0]] != nil {
+	if _, dropped, _ := state.discover(monitors, start.Add(24*time.Hour)); !slices.Equal(dropped, want) || state.Relays[want[0]] != nil {
 		t.Fatalf("turning discovery off dropped %v", dropped)
 	}
 }
@@ -232,12 +232,40 @@ func TestDiscoverKeepsAListedRelaySeenByFewer(t *testing.T) {
 	state.discover(map[string]int{"wss://popular.example.com": 5}, start)
 	state.update(outcomes(state.Discovered), start)
 
-	_, dropped := state.discover(map[string]int{"wss://popular.example.com": 1}, start.Add(24*time.Hour))
+	_, dropped, _ := state.discover(map[string]int{"wss://popular.example.com": 1}, start.Add(24*time.Hour))
 	if !slices.Equal(dropped, []string{"wss://popular.example.com"}) || !slices.Contains(state.candidates(), "wss://popular.example.com") {
 		t.Fatalf("dropped %v, candidates %v", dropped, state.candidates())
 	}
 	if !state.Relays["wss://popular.example.com"].Listed {
 		t.Fatal("the relay left the list")
+	}
+}
+
+func TestDiscoverKeepsOneRelayPerHost(t *testing.T) {
+	state := testState([]string{"wss://pinned.example.com"})
+	state.Relays["wss://listed.example.com/relay"] = &Relay{Listed: true}
+	state.Relays["wss://twice.example.com"] = &Relay{Listed: true}
+	state.Relays["wss://twice.example.com/bravo-nexus"] = &Relay{Listed: true}
+	monitors := map[string]int{
+		"wss://pinned.example.com/alias":      9,
+		"wss://listed.example.com":            9,
+		"wss://listed.example.com/relay":      2,
+		"wss://twice.example.com":             8,
+		"wss://twice.example.com/bravo-nexus": 2,
+		"wss://any.example.com":               7,
+		"wss://any.example.com/charlie":       2,
+		"wss://paths.example.com/favorites":   5,
+		"wss://paths.example.com/outbox":      5,
+		"wss://paths.example.com/chat":        3,
+	}
+
+	_, _, left := state.discover(monitors, start)
+	want := []string{"wss://twice.example.com", "wss://any.example.com", "wss://paths.example.com/outbox", "wss://listed.example.com/relay"}
+	if !slices.Equal(state.Discovered, want) {
+		t.Fatalf("discovered %v, want %v", state.Discovered, want)
+	}
+	if !slices.Equal(left, []string{"wss://twice.example.com/bravo-nexus"}) || slices.Contains(state.candidates(), left[0]) {
+		t.Fatalf("left %v, candidates %v", left, state.candidates())
 	}
 }
 

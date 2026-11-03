@@ -275,12 +275,36 @@ func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left
 }
 
 // discover makes candidates of the MaxDiscovered relays seen by the most monitors, at least
-// MinMonitors each. monitors counts the monitors that reached each relay.
-func (s *State) discover(monitors map[string]int, now time.Time) (added, dropped []string) {
+// MinMonitors each, one per host. monitors counts the monitors that reached each relay.
+func (s *State) discover(monitors map[string]int, now time.Time) (added, dropped, left []string) {
 	for url, at := range s.Forgotten {
 		if now.Sub(at) >= RediscoverAfter {
 			delete(s.Forgotten, url)
 		}
+	}
+	byMonitors := func(a, b string) int {
+		return cmp.Or(cmp.Compare(monitors[b], monitors[a]), cmp.Compare(len(a), len(b)), cmp.Compare(a, b))
+	}
+
+	// A relay that answers on any path would otherwise take a place for each path monitors report.
+	// The host goes to a pinned relay, then to a listed one, then to the one seen by the most
+	// monitors, then to the shortest URL.
+	holders := map[string]string{}
+	for _, url := range s.Settings.Candidates {
+		holders[hostOf(url)] = url
+	}
+	listed := s.listed()
+	slices.SortFunc(listed, byMonitors)
+	for _, url := range listed {
+		if slices.Contains(s.Settings.Candidates, url) {
+			continue
+		}
+		if _, held := holders[hostOf(url)]; held {
+			delete(s.Relays, url)
+			left = append(left, url)
+			continue
+		}
+		holders[hostOf(url)] = url
 	}
 
 	var found []string
@@ -291,7 +315,14 @@ func (s *State) discover(monitors map[string]int, now time.Time) (added, dropped
 			found = append(found, url)
 		}
 	}
-	slices.SortFunc(found, func(a, b string) int { return cmp.Or(cmp.Compare(monitors[b], monitors[a]), cmp.Compare(a, b)) })
+	slices.SortFunc(found, byMonitors)
+	found = slices.DeleteFunc(found, func(url string) bool {
+		holder, held := holders[hostOf(url)]
+		if !held {
+			holders[hostOf(url)] = url
+		}
+		return held && holder != url
+	})
 	found = found[:min(len(found), s.Settings.MaxDiscovered)]
 
 	for _, url := range found {
@@ -314,7 +345,8 @@ func (s *State) discover(monitors map[string]int, now time.Time) (added, dropped
 
 	slices.Sort(added)
 	slices.Sort(dropped)
-	return added, dropped
+	slices.Sort(left)
+	return added, dropped, left
 }
 
 // forget drops the discovered relays that failed every probe for ForgetAfter, or refused every

@@ -69,6 +69,10 @@ func New(cfg Config, logger *log.Logger) (*Provider, error) {
 		state.SessionSecret = make([]byte, 32)
 		rand.Read(state.SessionSecret)
 	}
+	// A new list, unless adopt finds one this key already published.
+	if state.List == nil && state.StartUpEnds.IsZero() {
+		state.StartUpEnds = time.Now().Add(StartUp(state.Settings.JoinAfter))
+	}
 	if err := state.save(p.statePath); err != nil {
 		return nil, fmt.Errorf("save state: %w", err)
 	}
@@ -195,7 +199,7 @@ func (p *Provider) adopt(ctx context.Context) {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.state.List = latest
+	p.state.List, p.state.StartUpEnds = latest, time.Time{}
 	for _, url := range homerelays.Candidates(*latest) {
 		if !slices.Contains(p.state.Settings.Excluded, url) {
 			relay := p.state.relay(url)
@@ -375,6 +379,40 @@ func (p *Provider) Allow(url string) error {
 	return err
 }
 
+// SetStartUp starts the list up again, so that relays join as soon as they pass, or ends its
+// start-up. Starting up moves home relays at every change: it suits a list nobody relies on yet.
+func (p *Provider) SetStartUp(on bool) error {
+	p.mu.Lock()
+	now := time.Now()
+	switch startingUp := p.state.startingUp(now); {
+	case on && startingUp:
+		p.mu.Unlock()
+		return errors.New("the list is already starting up")
+	case !on && !startingUp:
+		p.mu.Unlock()
+		return errors.New("the list is not starting up")
+	case on:
+		p.state.StartUpEnds = now.Add(StartUp(p.state.Settings.JoinAfter))
+	default:
+		// Not zero, so that a restart before the first list does not start it up again.
+		p.state.StartUpEnds = now
+	}
+	ends := p.state.StartUpEnds
+	err := p.state.save(p.statePath)
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	if on {
+		p.log.Printf("starting up until %s", ends.UTC().Format(time.RFC3339))
+		p.RunNow()
+	} else {
+		p.log.Printf("start-up ended")
+	}
+	return nil
+}
+
 // SetSettings changes every setting but the pinned and excluded relays, which have their own
 // methods. A change to discovery runs it again at once.
 func (p *Provider) SetSettings(settings Settings) error {
@@ -443,6 +481,8 @@ type RelayStatus struct {
 	// When the relay joins, or leaves, the list if its probes keep passing, or failing.
 	JoinsAt  time.Time
 	LeavesAt time.Time
+	// When a relay on trial finishes it, if its probes keep passing.
+	TrialEndsAt time.Time
 }
 
 func (p *Provider) Status() Status {
@@ -474,6 +514,10 @@ func (p *Provider) Status() Status {
 	}
 	status.JoinsLeft = max(0, status.GrowthPerWeek-joins)
 	status.StartUpEnds = p.state.StartUpEnds
+	joinAfter := status.Settings.JoinAfter
+	if p.state.startingUp(time.Now()) {
+		joinAfter = 0
+	}
 	for _, url := range p.state.candidates() {
 		relay := RelayStatus{
 			URL:        url,
@@ -487,8 +531,10 @@ func (p *Provider) Status() Status {
 		case relay.LastProbe.IsZero():
 		case relay.Listed && !relay.Passing:
 			relay.LeavesAt = relay.Since.Add(status.Settings.LeaveAfter)
+		case relay.OnTrial:
+			relay.TrialEndsAt = relay.Since.Add(status.Settings.JoinAfter)
 		case !relay.Listed && relay.Passing:
-			relay.JoinsAt = relay.Since.Add(status.Settings.JoinAfter)
+			relay.JoinsAt = relay.Since.Add(joinAfter)
 		}
 		status.Relays = append(status.Relays, relay)
 	}
@@ -556,9 +602,6 @@ func (p *Provider) signList() error {
 	event, err := p.sign(homerelays.Kind, tags, p.state.List)
 	if err != nil {
 		return err
-	}
-	if p.state.List == nil {
-		p.state.StartUpEnds = time.Now().Add(StartUp(p.state.Settings.JoinAfter))
 	}
 	p.state.List = &event
 	return nil

@@ -105,6 +105,8 @@ func TestUpdateRemovesARelayOnlyAfterItFailedLongEnough(t *testing.T) {
 	candidates := relayURLs(9)
 	state := testState(candidates)
 	state.update(outcomes(candidates), start)
+	proven := start.Add(testJoinAfter)
+	state.update(outcomes(candidates), proven)
 	failing := candidates[0]
 
 	at := func(d time.Duration, passing bool) []string {
@@ -112,7 +114,7 @@ func TestUpdateRemovesARelayOnlyAfterItFailedLongEnough(t *testing.T) {
 		if passing {
 			results = outcomes(candidates)
 		}
-		_, left := state.update(results, start.Add(d))
+		_, left := state.update(results, proven.Add(d))
 		return left
 	}
 	at(time.Hour, false)
@@ -130,10 +132,12 @@ func TestUpdateRefillsTheListInTheRoundARelayLeaves(t *testing.T) {
 	candidates := relayURLs(9)
 	state := testState(candidates[:8])
 	state.update(outcomes(candidates[:8]), start)
+	state.update(outcomes(candidates[:8]), start.Add(testJoinAfter))
 	state.Settings.Candidates = candidates
-	state.update(outcomes(candidates[1:], candidates[0]), start.Add(time.Hour))
+	failedAt := start.Add(testJoinAfter + time.Hour)
+	state.update(outcomes(candidates[1:], candidates[0]), failedAt)
 
-	joined, left := state.update(outcomes(candidates[1:], candidates[0]), start.Add(time.Hour+testLeaveAfter))
+	joined, left := state.update(outcomes(candidates[1:], candidates[0]), failedAt.Add(testLeaveAfter))
 	if !slices.Equal(left, candidates[:1]) || !slices.Equal(joined, candidates[8:]) {
 		t.Fatalf("joined %v, left %v", joined, left)
 	}
@@ -267,25 +271,49 @@ func TestGrowthPerWeek(t *testing.T) {
 	}
 }
 
-func TestUpdateLetsANewListGrowWithoutLimit(t *testing.T) {
+func TestUpdateListsEveryPassingRelayDuringTheStartUp(t *testing.T) {
 	pinned := relayURLs(16)
 	state := testState(pinned)
 	state.StartUpEnds = start.Add(StartUp(testJoinAfter))
-	state.update(outcomes(pinned), start)
-	waiting := []string{"wss://a.example.com", "wss://b.example.com", "wss://c.example.com", "wss://d.example.com", "wss://e.example.com"}
-	state.Discovered = waiting
-	all := append(slices.Clone(pinned), waiting...)
-	state.update(outcomes(all), start.Add(time.Hour))
+	discovered := []string{"wss://a.example.com", "wss://b.example.com", "wss://c.example.com", "wss://d.example.com", "wss://e.example.com"}
+	state.Discovered = discovered
+	all := append(slices.Clone(pinned), discovered...)
 
-	if joined, _ := state.update(outcomes(all), start.Add(time.Hour+testJoinAfter)); !slices.Equal(joined, waiting) {
-		t.Fatalf("joined %v during the start-up", joined)
+	if joined, _ := state.update(outcomes(all), start); len(joined) != len(all) || len(state.Joins) != 0 {
+		t.Fatalf("during the start-up: joined %v, joins %v", joined, state.Joins)
 	}
 
 	late := "wss://late.example.com"
 	state.Discovered = append(state.Discovered, late)
 	all = append(all, late)
-	state.update(outcomes(all), state.StartUpEnds.Add(-time.Hour))
-	if joined, _ := state.update(outcomes(all), state.StartUpEnds.Add(-time.Hour+testJoinAfter)); len(state.Joins) != 1 || !slices.Equal(joined, []string{late}) {
+	if joined, _ := state.update(outcomes(all), state.StartUpEnds); len(joined) != 0 {
+		t.Fatalf("joined %v as soon as it passed after the start-up", joined)
+	}
+	if joined, _ := state.update(outcomes(all), state.StartUpEnds.Add(testJoinAfter)); len(state.Joins) != 1 || !slices.Equal(joined, []string{late}) {
 		t.Fatalf("after the start-up: joined %v, joins %v", joined, state.Joins)
+	}
+}
+
+func TestUpdateTakesARelayOnTrialOffAtItsFirstFailure(t *testing.T) {
+	candidates := relayURLs(10)
+	state := testState(candidates)
+	state.StartUpEnds = start.Add(StartUp(testJoinAfter))
+	state.update(outcomes(candidates), start)
+	early, proven := candidates[0], candidates[1]
+
+	if _, left := state.update(outcomes(candidates[1:], early), start.Add(time.Hour)); !slices.Equal(left, []string{early}) {
+		t.Fatalf("left %v at the first failure of a relay on trial", left)
+	}
+	if joined, _ := state.update(outcomes(candidates), start.Add(2*time.Hour)); !slices.Equal(joined, []string{early}) || !state.Relays[early].OnTrial {
+		t.Fatalf("joined %v back during the start-up", joined)
+	}
+
+	state.StartUpEnds = start.Add(testJoinAfter)
+	state.update(outcomes(candidates), start.Add(testJoinAfter))
+	if state.Relays[proven].OnTrial || !state.Relays[early].OnTrial {
+		t.Fatal("a trial does not end after passing every probe for the join delay")
+	}
+	if _, left := state.update(outcomes(candidates[2:], early, proven), start.Add(testJoinAfter+time.Hour)); !slices.Equal(left, []string{early}) {
+		t.Fatalf("after the start-up, left %v, want only the relay still on trial", left)
 	}
 }

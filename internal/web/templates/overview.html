@@ -5,6 +5,15 @@
 </section>
 
 <section>
+<h2>Start-up</h2>
+{{if .StartingUp}}<p class="note">The list is starting up until {{.StartUpEnds}}: relays join as soon as they pass, on trial for {{.JoinAfter}}. End the start-up when you announce the list, so that it changes slowly from then on.</p>
+<form method="post" action="/admin/start-up/end"><button>End the start-up</button></form>
+{{else}}<p class="note">The start-up is over: relays join once they have passed every probe for {{.JoinAfter}}, in turn, so that the home relays of each user change by about one a week.</p>
+<form method="post" action="/admin/start-up/restart" data-confirm="Start up again? For {{.StartUp}}, relays join as soon as they pass. If clients already use the list, this moves the home relays of many users."><button>Start up again</button></form>{{end}}
+{{with .StartUpError}}<p class="error" role="alert">{{.}}</p>{{end}}
+</section>
+
+<section>
 <h2>Candidates</h2>
 {{with .ActionError}}<p class="error" role="alert">{{.}}</p>{{end}}
 {{template "relays" .}}
@@ -15,7 +24,7 @@
 <button>Pin</button>
 </form>
 {{with .CandidateError}}<p class="error" role="alert">{{.}}</p>{{end}}
-<p class="help" id="candidate-help">A pinned relay stays a candidate whatever discovery finds. It is tested at once, and joins the list right away while the list has fewer than 8 relays, otherwise once it has passed every probe for {{.JoinAfter}}. Pinning a discovered or excluded relay works too.</p>
+<p class="help" id="candidate-help">A pinned relay stays a candidate whatever discovery finds. It is tested at once, and joins as soon as it passes during the start-up or while the list has fewer than 8 relays, otherwise once it has passed every probe for {{.JoinAfter}}. Pinning a discovered or excluded relay works too.</p>
 </section>
 
 {{with .Excluded}}<section>

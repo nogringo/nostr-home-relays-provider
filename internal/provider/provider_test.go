@@ -132,6 +132,34 @@ func TestAdoptTakesOverThePublishedList(t *testing.T) {
 	}
 }
 
+func TestSetStartUpEndsOrRestartsTheStartUp(t *testing.T) {
+	key := nostr.Generate()
+	p := testProvider(t, key, []string{"wss://a.example.com"})
+	if !p.Status().StartUpEnds.After(time.Now()) {
+		t.Fatal("a new list does not start up")
+	}
+	if err := p.SetStartUp(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SetStartUp(false); err == nil {
+		t.Fatal("expected an error when the list is not starting up")
+	}
+
+	restarted, err := New(Config{SecretKey: &key, DataPath: filepath.Dir(p.statePath)}, log.New(t.Output(), "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.Status().StartUpEnds.After(time.Now()) {
+		t.Fatal("a restart before the first list started it up again")
+	}
+	if err := restarted.SetStartUp(true); err != nil || !restarted.Status().StartUpEnds.After(time.Now()) {
+		t.Fatalf("did not start up again: %v", err)
+	}
+	if err := restarted.SetStartUp(true); err == nil {
+		t.Fatal("expected an error when the list is already starting up")
+	}
+}
+
 func TestAddCandidateNormalizesAndAsksForARound(t *testing.T) {
 	p := testProvider(t, nostr.Generate(), []string{"wss://a.example.com"})
 
@@ -255,18 +283,28 @@ func TestSettingsAddedLaterStartAtTheirDefault(t *testing.T) {
 
 func TestStatusTellsWhenARelayJoinsOrLeaves(t *testing.T) {
 	p := testProvider(t, nostr.Generate(), relayURLs(10))
+	p.state.StartUpEnds = time.Time{}
 	candidates := p.state.Settings.Candidates
-	p.state.update(outcomes(candidates[:8]), start)
-	p.state.update(outcomes(candidates[1:9], candidates[0]), start.Add(time.Hour))
-
-	byURL := map[string]RelayStatus{}
-	for _, relay := range p.Status().Relays {
-		byURL[relay.URL] = relay
+	statuses := func() map[string]RelayStatus {
+		byURL := map[string]RelayStatus{}
+		for _, relay := range p.Status().Relays {
+			byURL[relay.URL] = relay
+		}
+		return byURL
 	}
-	if got := byURL[candidates[0]].LeavesAt; !got.Equal(start.Add(time.Hour + testLeaveAfter)) {
+	p.state.update(outcomes(candidates[:8]), start)
+	if got := statuses()[candidates[0]].TrialEndsAt; !got.Equal(start.Add(testJoinAfter)) {
+		t.Errorf("relay on trial ends it at %v", got)
+	}
+	proven := start.Add(testJoinAfter)
+	p.state.update(outcomes(candidates[:8]), proven)
+	p.state.update(outcomes(candidates[1:9], candidates[0]), proven.Add(time.Hour))
+
+	byURL := statuses()
+	if got := byURL[candidates[0]].LeavesAt; !got.Equal(proven.Add(time.Hour + testLeaveAfter)) {
 		t.Errorf("failing listed relay leaves at %v", got)
 	}
-	if got := byURL[candidates[8]].JoinsAt; !got.Equal(start.Add(time.Hour + testJoinAfter)) {
+	if got := byURL[candidates[8]].JoinsAt; !got.Equal(proven.Add(time.Hour + testJoinAfter)) {
 		t.Errorf("passing newcomer joins at %v", got)
 	}
 	if relay := byURL[candidates[9]]; !relay.LastProbe.IsZero() || !relay.JoinsAt.IsZero() {

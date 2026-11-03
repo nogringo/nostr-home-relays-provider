@@ -58,6 +58,8 @@ func (s *Site) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin", s.requireAdmin(s.overview))
 	mux.Handle("GET /admin/{$}", http.RedirectHandler("/admin", http.StatusMovedPermanently))
 	mux.HandleFunc("POST /admin/round", s.requireAdmin(s.round))
+	mux.HandleFunc("POST /admin/start-up/end", s.requireAdmin(s.setStartUp(false)))
+	mux.HandleFunc("POST /admin/start-up/restart", s.requireAdmin(s.setStartUp(true)))
 	mux.HandleFunc("POST /admin/candidates", s.requireAdmin(s.addCandidate))
 	mux.HandleFunc("POST /admin/candidates/exclude", s.requireAdmin(s.excludeCandidate))
 	mux.HandleFunc("POST /admin/excluded/allow", s.requireAdmin(s.allowRelay))

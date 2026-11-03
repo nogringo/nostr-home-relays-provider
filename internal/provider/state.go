@@ -29,8 +29,8 @@ type State struct {
 	Forgotten map[string]time.Time `json:"forgotten,omitempty"`
 	// When relays joined a full list in the last week, which GrowthPerWeek limits.
 	Joins []time.Time `json:"joins,omitempty"`
-	// End of the start-up of a list this provider created: until then, relays join without waiting
-	// their turn. Zero for a list taken over, which is already in use.
+	// End of the start-up: until then, relays join as soon as they pass. Set on the first start of
+	// a new list, or by the admin. Zero for a list taken over, which is already in use.
 	StartUpEnds time.Time `json:"startUpEnds,omitzero"`
 	// The home-relays list last signed, and the provider's own relay list, which is the probe.
 	List      *nostr.Event `json:"list,omitempty"`
@@ -40,7 +40,9 @@ type State struct {
 type Relay struct {
 	Listed   bool      `json:"listed"`
 	ListedAt time.Time `json:"listedAt,omitzero"`
-	Passing  bool      `json:"passing"`
+	// Listed before it passed every probe for JoinAfter: until it has, it leaves at its first failure.
+	OnTrial bool `json:"onTrial,omitempty"`
+	Passing bool `json:"passing"`
 	// Start of the current run of passed, or failed, probes.
 	Since     time.Time `json:"since"`
 	LastProbe time.Time `json:"lastProbe"`
@@ -129,10 +131,15 @@ func (s *State) candidates() []string {
 
 const week = 7 * 24 * time.Hour
 
-// StartUp is how long a new list grows without limit: nobody relies on it yet, so moving home
-// relays costs nothing. Twice the join delay lets the relays discovered in the first days join too.
+// StartUp is how long a new list takes relays as soon as they pass: nobody relies on it yet, so
+// moving home relays costs nothing. Twice the join delay leaves the relays of the first days time
+// to finish their trial.
 func StartUp(joinAfter time.Duration) time.Duration {
 	return 2 * joinAfter
+}
+
+func (s *State) startingUp(now time.Time) bool {
+	return now.Before(s.StartUpEnds)
 }
 
 // GrowthPerWeek is how many relays may join a list of listed relays in a week: an eighth of it, so
@@ -147,11 +154,12 @@ func (s *State) joinsThisWeek(now time.Time) int {
 	return len(s.Joins)
 }
 
-// update records a round of probes and moves relays on and off the list. Every change moves the
-// home relays of some users, so a relay joins after passing every probe for JoinAfter, in turn
-// under GrowthPerWeek once the start-up is over, and leaves after failing every probe for LeaveAfter. A list shorter than
-// homerelays.Count takes every pinned relay that passes at once, then the most named discovered
-// ones until it is full.
+// update records a round of probes and moves relays on and off the list. During the start-up, a
+// relay joins as soon as it passes. Afterwards every change moves the home relays of some users,
+// so a relay joins after passing every probe for JoinAfter, in turn under GrowthPerWeek. A list
+// shorter than homerelays.Count takes every pinned relay that passes at once, then the most named
+// discovered ones until it is full. A relay leaves after failing every probe for LeaveAfter, or at
+// its first failure while on trial.
 func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left []string) {
 	settings := s.Settings
 	candidates := s.candidates()
@@ -175,14 +183,18 @@ func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left
 		if !passing {
 			relay.LastError = outcome.err.Error()
 		}
-		if relay.Listed && !passing && now.Sub(relay.Since) >= settings.LeaveAfter {
-			relay.Listed, relay.ListedAt = false, time.Time{}
+		if passing && now.Sub(relay.Since) >= settings.JoinAfter {
+			relay.OnTrial = false
+		}
+		if relay.Listed && !passing && (relay.OnTrial || now.Sub(relay.Since) >= settings.LeaveAfter) {
+			relay.Listed, relay.ListedAt, relay.OnTrial = false, time.Time{}, false
 			left = append(left, url)
 		}
 	}
 
 	listed := len(s.listed())
 	short := listed < homerelays.Count
+	startingUp := s.startingUp(now)
 	joins := s.joinsThisWeek(now)
 	for _, url := range candidates {
 		if outcome, probed := outcomes[url]; !probed || outcome.err != nil {
@@ -193,16 +205,16 @@ func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left
 			continue
 		}
 		pinned := slices.Contains(settings.Candidates, url)
+		tested := now.Sub(relay.Since) >= settings.JoinAfter
 		switch {
-		case (pinned && short) || (!pinned && listed < homerelays.Count):
-		case now.Sub(relay.Since) >= settings.JoinAfter && now.Before(s.StartUpEnds):
-		case now.Sub(relay.Since) >= settings.JoinAfter && joins < GrowthPerWeek(listed):
+		case startingUp || (pinned && short) || (!pinned && listed < homerelays.Count):
+		case tested && joins < GrowthPerWeek(listed):
 			s.Joins = append(s.Joins, now)
 			joins++
 		default:
 			continue
 		}
-		relay.Listed, relay.ListedAt = true, now
+		relay.Listed, relay.ListedAt, relay.OnTrial = true, now, !tested
 		joined = append(joined, url)
 		listed++
 	}

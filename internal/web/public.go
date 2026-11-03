@@ -37,7 +37,7 @@ func newRelaysView(status provider.Status, admin bool) relaysView {
 	now := time.Now()
 	view := relaysView{Admin: admin, Rules: rules(status.Settings)}
 	if status.StartUpEnds.After(now) {
-		view.Rules += " The list is new, so until " + status.StartUpEnds.UTC().Format("January 2") + " relays join without waiting their turn."
+		view.Rules += " The list is starting up until " + status.StartUpEnds.UTC().Format("January 2") + "."
 	}
 	for _, relay := range status.Relays {
 		view.Relays = append(view.Relays, newRelayRow(relay, status, now))
@@ -52,6 +52,10 @@ func newRelayRow(relay provider.RelayStatus, status provider.Status, now time.Ti
 		row.Status = "Listed, not tested yet"
 	case relay.LastProbe.IsZero():
 		row.Status = "Not tested yet"
+	case relay.Listed && relay.OnTrial:
+		row.Status, row.Class = "Listed, on trial", "good"
+		row.Detail = fmt.Sprintf("Since %s. Its trial ends %s: until then, it leaves at its first failure.",
+			relay.ListedAt.UTC().Format("January 2, 2006"), when(relay.TrialEndsAt, now))
 	case relay.Listed && relay.Passing:
 		row.Status, row.Class = "Listed", "good"
 		if !relay.ListedAt.IsZero() {
@@ -110,12 +114,13 @@ func rules(settings provider.Settings) string {
 			settings.MaxDiscovered, settings.MinUsers, span(provider.ForgetAfter), span(provider.RediscoverAfter))
 	}
 	return fmt.Sprintf("%s %s, it publishes its own relay list to each candidate and reads it back, without auth. "+
-		"A relay joins the list once it has passed every probe for %s, in turn: the list grows by an eighth of its size a week at most, "+
-		"so that the home relays of each user change by about one a week. A new list grows without that limit for its first %s. "+
-		"While the list has fewer than %d relays, "+
-		"pinned relays join as soon as they pass, then the most named discovered ones. "+
-		"A listed relay leaves once it has failed every probe for %s.",
-		discovery, every(settings.ProbeInterval), span(settings.JoinAfter), span(provider.StartUp(settings.JoinAfter)), homerelays.Count, span(settings.LeaveAfter))
+		"A new list starts up for %s, or until the admin ends the start-up: nobody relies on it yet, so relays join as soon as they pass. "+
+		"Afterwards, a relay joins once it has passed every probe for %s, in turn: the list grows by an eighth of its size a week at most, "+
+		"so that the home relays of each user change by about one a week. "+
+		"While the list has fewer than %d relays, pinned relays join as soon as they pass, then the most named discovered ones. "+
+		"A relay listed before it passed every probe for %[4]s is on trial: it leaves at its first failure until it has. "+
+		"Any other listed relay leaves once it has failed every probe for %[6]s.",
+		discovery, every(settings.ProbeInterval), span(provider.StartUp(settings.JoinAfter)), span(settings.JoinAfter), homerelays.Count, span(settings.LeaveAfter))
 }
 
 // every reads "Every hour" rather than "Every 1 hour".

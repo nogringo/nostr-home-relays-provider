@@ -215,6 +215,27 @@ func TestSaveSettings(t *testing.T) {
 	}
 }
 
+func TestEndAndRestartTheStartUp(t *testing.T) {
+	ts := newSignedInSite(t)
+
+	if status, _ := ts.postForm(t, "/admin/start-up/end", nil, ""); status != http.StatusSeeOther {
+		t.Fatalf("end: got %d", status)
+	}
+	if _, body := ts.get(t, "/admin"); !strings.Contains(body, "Start up again") || strings.Contains(body, "End the start-up") {
+		t.Fatal("expected the overview to offer to start up again")
+	}
+	if status, body := ts.postForm(t, "/admin/start-up/end", nil, ""); status != http.StatusBadRequest || !strings.Contains(body, "is not starting up") {
+		t.Errorf("ending twice: got %d", status)
+	}
+
+	if status, _ := ts.postForm(t, "/admin/start-up/restart", nil, ""); status != http.StatusSeeOther {
+		t.Fatalf("restart: got %d", status)
+	}
+	if ends := ts.Provider.Status().StartUpEnds; !ends.After(time.Now()) {
+		t.Fatalf("start-up ends %v", ends)
+	}
+}
+
 func TestPagesRender(t *testing.T) {
 	ts := newSignedInSite(t)
 	ts.round(t)
@@ -224,9 +245,9 @@ func TestPagesRender(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/", []string{"Show home relays", "naddr1", "/list.json", "Listed", "Show the event"}},
+		{"/", []string{"Show home relays", "naddr1", "/list.json", "Listed, on trial", "starting up until", "Show the event"}},
 		{"/" + npub, []string{"Home relays", npub, "Distance", ".json"}},
-		{"/admin", []string{"relays listed", "Run a round now", "Exclude", "Pin a candidate", "Pinned", "Discovery runs before the next round"}},
+		{"/admin", []string{"relays listed", "Run a round now", "End the start-up", "Exclude", "Pin a candidate", "Pinned", "Discovery runs before the next round"}},
 		{"/admin/settings", []string{`value="60"`, `value="168"`, `value="72"`, `value="10"`, `value="100"`, "Save settings", "npub1"}},
 		{"/static/admin.js", []string{"signEvent", "data-confirm"}},
 		{"/robots.txt", []string{"Disallow: /admin"}},

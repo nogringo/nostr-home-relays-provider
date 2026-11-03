@@ -8,7 +8,7 @@
 </div>
 <div class="field">
 <label for="join-after">Join after, in hours</label>
-<p class="help" id="join-after-help">How long a relay must pass every probe to join a list of 8 relays or more. A shorter list takes a relay as soon as it passes. Each change moves the home relays of some users, so keep it long.</p>
+<p class="help" id="join-after-help">How long a relay must pass every probe to join a list of 8 relays or more once the start-up is over, and how long a relay listed sooner stays on trial. The start-up of a new list lasts twice as long. Each change moves the home relays of some users, so keep it long.</p>
 <input id="join-after" name="join_after" value="{{.JoinAfter}}" inputmode="decimal" aria-describedby="join-after-help">
 {{with index .Errors "join_after"}}<p class="error">{{.}}</p>{{end}}
 </div>

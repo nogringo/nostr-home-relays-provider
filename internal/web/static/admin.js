@@ -37,7 +37,7 @@ for (const button of document.querySelectorAll("[data-sign-in]")) {
   button.addEventListener("click", () => signIn(button));
 }
 
-// Removing a listed relay moves the home relays of some users, so it is confirmed first.
+// Excluding a listed relay or starting up again moves the home relays of some users, so it is confirmed first.
 for (const form of document.querySelectorAll("form[data-confirm]")) {
   form.addEventListener("submit", (event) => {
     if (!confirm(form.dataset.confirm)) event.preventDefault();

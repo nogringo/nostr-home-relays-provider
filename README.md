@@ -23,14 +23,15 @@ Every hour, the provider probes each candidate with its own relay list (kind 100
 
 Each change to the list moves the home relays of some users, so the list changes slowly:
 
-- A relay joins after passing every probe for 7 days, in turn: the list grows by an eighth of its size a week at most, so that the home relays of each user change by about one a week. The most named relays join first.
-- A new list grows without that limit for its first 14 days (twice the join delay): nobody relies on it yet, so moving home relays costs nothing, and the list reaches its full size in about a week. A list taken over after a lost state is already in use, so it keeps the limit.
-- A listed relay leaves after failing every probe for 3 days.
-- While the list has fewer than 8 relays, the pinned relays join as soon as they pass, then the most named discovered ones until it has 8. On first start, every pinned relay that passes is listed.
+- A new list starts up: nobody relies on it yet, so moving home relays costs nothing, and every candidate joins as soon as it passes. The start-up lasts 14 days (twice the join delay), or until the admin ends it, which they do when they announce the list. A list taken over after a lost state is already in use, so it does not start up.
+- After the start-up, a relay joins after passing every probe for 7 days, in turn: the list grows by an eighth of its size a week at most, so that the home relays of each user change by about one a week. The most named relays join first.
+- A relay listed before it passed every probe for 7 days is on trial: it leaves at its first failure, until it has. Ending the start-up early keeps that bar for every relay on the list.
+- Any other listed relay leaves after failing every probe for 3 days.
+- While the list has fewer than 8 relays, the pinned relays join as soon as they pass, then the most named discovered ones until it has 8.
 - A round where more than half of the probes fail is ignored: the provider is more likely offline than the relays.
 - An empty list is never published.
 
-Counting pubkeys can be gamed, since keys cost nothing. A relay pushed that way still has to pass 7 days of probes, and a listed relay that serves only the provider's own relay list would take one home relay out of 8 from the users it lands on.
+Counting pubkeys can be gamed, since keys cost nothing. A relay pushed that way still has to pass 7 days of probes to stay listed, and a listed relay that serves only the provider's own relay list would take one home relay out of 8 from the users it lands on.
 
 After each round, the list is published to every listed relay and to the publish relays. A new version is signed only when its relays change. The provider's own relay list points to its home relays on its own list.
 
@@ -67,7 +68,7 @@ The home page shows the list, the address to point a client to, and every candid
 
 The admin interface is at `/admin`. On first start, the provider logs a one-time setup link: open it and sign with a NIP-07 browser extension to become the admin. To set the admin in advance instead, set `PROVIDER_ADMIN_PUBKEY`.
 
-The admin pins and excludes candidates, allows excluded relays again, runs a round at once, and changes the probe interval, the join and leave delays, the discovery limits and the publish relays. A pinned relay is tested at once, then joins by the rules above: there is no way to force a relay onto the list, since that would skip the test the stability of the list relies on. An excluded relay leaves at once.
+The admin pins and excludes candidates, allows excluded relays again, runs a round at once, ends the start-up or starts the list up again, and changes the probe interval, the join and leave delays, the discovery limits and the publish relays. A pinned relay is tested at once, then joins by the rules above: there is no way to force a relay onto the list, since that would skip the test the stability of the list relies on. An excluded relay leaves at once.
 
 The settings are kept in the state file. The variables that set them are read on first start only.
 
@@ -88,7 +89,7 @@ Every variable is optional. Durations use Go's format, such as `90m` or `168h`.
 | `PROVIDER_CANDIDATES` | the 16 relays of the spec's example | First start only. Pinned candidates, separated by commas or spaces. |
 | `PROVIDER_PUBLISH_RELAYS` | empty | First start only. Relays to publish the list on besides the listed ones. Also the hints of the logged naddr. |
 | `PROVIDER_PROBE_INTERVAL` | `1h` | First start only. Time between two rounds of probes, at least `1m`. |
-| `PROVIDER_JOIN_AFTER` | `168h` | First start only. How long a relay must pass every probe to join a list of 8 relays or more. |
+| `PROVIDER_JOIN_AFTER` | `168h` | First start only. How long a relay must pass every probe to join a list of 8 relays or more after the start-up, and how long a relay listed sooner stays on trial. The start-up lasts twice as long. |
 | `PROVIDER_LEAVE_AFTER` | `72h` | First start only. How long a listed relay must fail every probe to leave the list. |
 | `PROVIDER_MIN_USERS` | `10` | First start only. How many pubkeys must name a relay for discovery to make it a candidate. |
 | `PROVIDER_MAX_DISCOVERED` | `100` | First start only. How many of the most named relays discovery makes candidates. `0` turns discovery off. |

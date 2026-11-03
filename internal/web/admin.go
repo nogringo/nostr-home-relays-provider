@@ -23,6 +23,10 @@ type overviewData struct {
 	Npub           string
 	Naddr          string
 	JoinAfter      string
+	StartingUp     bool
+	StartUpEnds    string
+	StartUp        string
+	StartUpError   string
 	Candidate      string
 	CandidateError string
 	ActionError    string
@@ -38,6 +42,9 @@ func (s *Site) renderOverview(w http.ResponseWriter, status int, data overviewDa
 	data.relaysView = newRelaysView(state, true)
 	data.Npub, data.Naddr = nip19.EncodeNpub(state.PubKey), s.Provider.Naddr()
 	data.JoinAfter = span(state.Settings.JoinAfter)
+	data.StartingUp = state.StartUpEnds.After(time.Now())
+	data.StartUpEnds = state.StartUpEnds.UTC().Format("January 2")
+	data.StartUp = span(provider.StartUp(state.Settings.JoinAfter))
 	if state.List != nil {
 		data.Listed = len(homerelays.Candidates(*state.List))
 	}
@@ -73,6 +80,16 @@ func (s *Site) renderOverview(w http.ResponseWriter, status int, data overviewDa
 func (s *Site) round(w http.ResponseWriter, r *http.Request) {
 	s.Provider.RunNow()
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (s *Site) setStartUp(on bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := s.Provider.SetStartUp(on); err != nil {
+			s.renderOverview(w, http.StatusBadRequest, overviewData{StartUpError: sentence(err.Error())})
+			return
+		}
+		http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	}
 }
 
 func (s *Site) addCandidate(w http.ResponseWriter, r *http.Request) {

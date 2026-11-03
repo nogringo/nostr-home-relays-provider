@@ -1,0 +1,13 @@
+services:
+  home-relays-provider:
+    image: ghcr.io/nogringo/nostr-home-relays-provider:main
+    container_name: nostr-home-relays-provider
+    volumes:
+      - data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped
+
+volumes:
+  data:

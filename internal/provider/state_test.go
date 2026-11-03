@@ -41,7 +41,7 @@ func testState(pinned []string) *State {
 			Candidates:    pinned,
 			JoinAfter:     testJoinAfter,
 			LeaveAfter:    testLeaveAfter,
-			MinUsers:      10,
+			MinMonitors:   2,
 			MaxDiscovered: 100,
 		},
 	}
@@ -57,7 +57,7 @@ func TestUpdateListsEveryPinnedRelayOfAShortList(t *testing.T) {
 	}
 }
 
-func TestUpdateFillsAShortListWithTheMostNamedDiscoveredRelays(t *testing.T) {
+func TestUpdateFillsAShortListWithTheMostSeenDiscoveredRelays(t *testing.T) {
 	pinned := relayURLs(3)
 	state := testState(pinned)
 	discovered := []string{"wss://most.example.com", "wss://second.example.com", "wss://third.example.com", "wss://fourth.example.com",
@@ -197,42 +197,42 @@ func TestUpdateDropsARelayNoLongerACandidate(t *testing.T) {
 	}
 }
 
-func TestDiscoverKeepsTheMostNamedPublicRelays(t *testing.T) {
+func TestDiscoverKeepsThePublicRelaysSeenByTheMostMonitors(t *testing.T) {
 	state := testState([]string{"wss://pinned.example.com"})
 	state.Settings.Excluded = []string{"wss://excluded.example.com"}
 	state.Settings.MaxDiscovered = 2
-	users := map[string]int{
-		"wss://pinned.example.com":   500,
-		"wss://excluded.example.com": 400,
-		"wss://first.example.com":    300,
-		"wss://second.example.com":   200,
-		"wss://third.example.com":    100,
-		"wss://rare.example.com":     9,
-		"wss://203.0.113.7":          1000,
-		"wss://hidden.onion":         1000,
+	monitors := map[string]int{
+		"wss://pinned.example.com":   9,
+		"wss://excluded.example.com": 8,
+		"wss://first.example.com":    7,
+		"wss://second.example.com":   6,
+		"wss://third.example.com":    5,
+		"wss://rare.example.com":     1,
+		"wss://203.0.113.7":          10,
+		"wss://hidden.onion":         10,
 	}
 
-	added, _ := state.discover(users, start)
+	added, _ := state.discover(monitors, start)
 	want := []string{"wss://first.example.com", "wss://second.example.com"}
 	if !slices.Equal(state.Discovered, want) || !slices.Equal(added, want) {
 		t.Fatalf("discovered %v, added %v", state.Discovered, added)
 	}
-	if got := state.Relays["wss://pinned.example.com"].Users; got != 500 {
-		t.Errorf("the pinned relay is named by %d users", got)
+	if got := state.Relays["wss://pinned.example.com"].Monitors; got != 9 {
+		t.Errorf("the pinned relay is seen by %d monitors", got)
 	}
 
 	state.Settings.MaxDiscovered = 0
-	if _, dropped := state.discover(users, start.Add(24*time.Hour)); !slices.Equal(dropped, want) || state.Relays[want[0]] != nil {
+	if _, dropped := state.discover(monitors, start.Add(24*time.Hour)); !slices.Equal(dropped, want) || state.Relays[want[0]] != nil {
 		t.Fatalf("turning discovery off dropped %v", dropped)
 	}
 }
 
-func TestDiscoverKeepsAListedRelayNamedByFewer(t *testing.T) {
+func TestDiscoverKeepsAListedRelaySeenByFewer(t *testing.T) {
 	state := testState(nil)
-	state.discover(map[string]int{"wss://popular.example.com": 50}, start)
+	state.discover(map[string]int{"wss://popular.example.com": 5}, start)
 	state.update(outcomes(state.Discovered), start)
 
-	_, dropped := state.discover(map[string]int{"wss://popular.example.com": 3}, start.Add(24*time.Hour))
+	_, dropped := state.discover(map[string]int{"wss://popular.example.com": 1}, start.Add(24*time.Hour))
 	if !slices.Equal(dropped, []string{"wss://popular.example.com"}) || !slices.Contains(state.candidates(), "wss://popular.example.com") {
 		t.Fatalf("dropped %v, candidates %v", dropped, state.candidates())
 	}
@@ -245,8 +245,8 @@ func TestForgetDropsADiscoveredRelayThatKeepsFailing(t *testing.T) {
 	pinned := relayURLs(8)
 	state := testState(pinned)
 	dead := "wss://dead.example.com"
-	users := map[string]int{dead: 50}
-	state.discover(users, start)
+	monitors := map[string]int{dead: 5}
+	state.discover(monitors, start)
 	state.update(outcomes(pinned, dead), start)
 
 	if forgotten := state.forget(start.Add(ForgetAfter - time.Hour)); len(forgotten) != 0 {
@@ -255,10 +255,10 @@ func TestForgetDropsADiscoveredRelayThatKeepsFailing(t *testing.T) {
 	if forgotten := state.forget(start.Add(ForgetAfter)); !slices.Equal(forgotten, []string{dead}) || slices.Contains(state.candidates(), dead) {
 		t.Fatalf("forgot %v, candidates %v", forgotten, state.candidates())
 	}
-	if state.discover(users, start.Add(ForgetAfter+24*time.Hour)); slices.Contains(state.Discovered, dead) {
+	if state.discover(monitors, start.Add(ForgetAfter+24*time.Hour)); slices.Contains(state.Discovered, dead) {
 		t.Fatal("rediscovered a forgotten relay right away")
 	}
-	if state.discover(users, start.Add(ForgetAfter+RediscoverAfter)); !slices.Contains(state.Discovered, dead) {
+	if state.discover(monitors, start.Add(ForgetAfter+RediscoverAfter)); !slices.Contains(state.Discovered, dead) {
 		t.Fatal("the relay was never rediscovered")
 	}
 }
@@ -267,7 +267,7 @@ func TestForgetDropsADiscoveredRelayThatKeepsRefusingSooner(t *testing.T) {
 	pinned := relayURLs(8)
 	state := testState(pinned)
 	paid, flaky := "wss://paid.example.com", "wss://flaky.example.com"
-	state.discover(map[string]int{paid: 50, flaky: 50}, start)
+	state.discover(map[string]int{paid: 5, flaky: 5}, start)
 	refused := outcome{err: policyRefusal{errors.New("restricted: members only")}}
 	round := func(at time.Time, flakyOutcome outcome) {
 		results := outcomes(pinned)
@@ -314,7 +314,7 @@ func TestUpdateGrowsAFullListByAnEighthAWeek(t *testing.T) {
 
 	joined, _ := state.update(outcomes(all), start.Add(time.Hour+testJoinAfter))
 	if !slices.Equal(joined, waiting[:2]) {
-		t.Fatalf("joined %v, want the two most named", joined)
+		t.Fatalf("joined %v, want the two seen by the most monitors", joined)
 	}
 	if joined, _ := state.update(outcomes(all), start.Add(2*time.Hour+testJoinAfter)); len(joined) != 0 {
 		t.Fatalf("joined %v in the same week", joined)

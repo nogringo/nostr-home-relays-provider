@@ -19,14 +19,20 @@
 {{with index .Errors "leave_after"}}<p class="error">{{.}}</p>{{end}}
 </div>
 <div class="field">
-<label for="min-users">Minimum users</label>
-<p class="help" id="min-users-help">How many pubkeys must name a relay in their relay list for discovery to make it a candidate.</p>
-<input id="min-users" name="min_users" value="{{.MinUsers}}" inputmode="numeric" aria-describedby="min-users-help">
-{{with index .Errors "min_users"}}<p class="error">{{.}}</p>{{end}}
+<label for="monitor-relays">Monitor relays</label>
+<p class="help" id="monitor-relays-help">Relays where NIP-66 monitors publish their relay reports, one per line. Discovery reads them. A change runs discovery again at once.</p>
+<textarea id="monitor-relays" name="monitor_relays" rows="4" placeholder="wss://relay.example.com" autocapitalize="off" spellcheck="false" aria-describedby="monitor-relays-help">{{.MonitorRelays}}</textarea>
+{{with index .Errors "monitor_relays"}}<p class="error">{{.}}</p>{{end}}
+</div>
+<div class="field">
+<label for="min-monitors">Minimum monitors</label>
+<p class="help" id="min-monitors-help">How many monitors must have reached a relay in the last day for discovery to make it a candidate.</p>
+<input id="min-monitors" name="min_monitors" value="{{.MinMonitors}}" inputmode="numeric" aria-describedby="min-monitors-help">
+{{with index .Errors "min_monitors"}}<p class="error">{{.}}</p>{{end}}
 </div>
 <div class="field">
 <label for="max-discovered">Discovered candidates</label>
-<p class="help" id="max-discovered-help">How many of the most named relays discovery makes candidates, besides the pinned ones. 0 turns discovery off. A change runs discovery again at once.</p>
+<p class="help" id="max-discovered-help">How many of the relays seen by the most monitors discovery makes candidates, besides the pinned ones. 0 turns discovery off. A change runs discovery again at once.</p>
 <input id="max-discovered" name="max_discovered" value="{{.MaxDiscovered}}" inputmode="numeric" aria-describedby="max-discovered-help">
 {{with index .Errors "max_discovered"}}<p class="error">{{.}}</p>{{end}}
 </div>

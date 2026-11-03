@@ -44,6 +44,13 @@ var defaultCandidates = []string{
 	"wss://yabu.me",
 }
 
+// Where the NIP-66 monitors publish their relay reports.
+var defaultMonitorRelays = []string{
+	"wss://monitorlizard.nostr1.com",
+	"wss://relay.nostr.watch",
+	"wss://relaypag.es",
+}
+
 // Settings are kept in the state and changed by the admin.
 type Settings struct {
 	// Pinned candidates: discovery never drops them.
@@ -54,10 +61,11 @@ type Settings struct {
 	ProbeInterval time.Duration `json:"probeInterval"`
 	JoinAfter     time.Duration `json:"joinAfter"`
 	LeaveAfter    time.Duration `json:"leaveAfter"`
-	// Discovery makes candidates of the MaxDiscovered relays named by the most pubkeys, at least
-	// MinUsers each. 0 turns it off.
-	MinUsers      int `json:"minUsers"`
-	MaxDiscovered int `json:"maxDiscovered"`
+	// Discovery reads the relay reports on MonitorRelays, and makes candidates of the MaxDiscovered
+	// relays seen by the most monitors, at least MinMonitors each. 0 turns it off.
+	MonitorRelays []string `json:"monitorRelays"`
+	MinMonitors   int      `json:"minMonitors"`
+	MaxDiscovered int      `json:"maxDiscovered"`
 }
 
 func DefaultSettings() Settings {
@@ -66,7 +74,8 @@ func DefaultSettings() Settings {
 		ProbeInterval: time.Hour,
 		JoinAfter:     7 * 24 * time.Hour,
 		LeaveAfter:    3 * 24 * time.Hour,
-		MinUsers:      10,
+		MonitorRelays: slices.Clone(defaultMonitorRelays),
+		MinMonitors:   1,
 		MaxDiscovered: 100,
 	}
 }
@@ -75,6 +84,7 @@ func (s Settings) clone() Settings {
 	s.Candidates = slices.Clone(s.Candidates)
 	s.Excluded = slices.Clone(s.Excluded)
 	s.PublishRelays = slices.Clone(s.PublishRelays)
+	s.MonitorRelays = slices.Clone(s.MonitorRelays)
 	return s
 }
 
@@ -127,6 +137,7 @@ func LoadConfig() (Config, error) {
 	for name, target := range map[string]*[]string{
 		"PROVIDER_CANDIDATES":     &cfg.Settings.Candidates,
 		"PROVIDER_PUBLISH_RELAYS": &cfg.Settings.PublishRelays,
+		"PROVIDER_MONITOR_RELAYS": &cfg.Settings.MonitorRelays,
 	} {
 		raw := os.Getenv(name)
 		if raw == "" {
@@ -160,7 +171,7 @@ func LoadConfig() (Config, error) {
 		cfg.SettingsFromEnv = append(cfg.SettingsFromEnv, name)
 	}
 	for name, target := range map[string]*int{
-		"PROVIDER_MIN_USERS":      &cfg.Settings.MinUsers,
+		"PROVIDER_MIN_MONITORS":   &cfg.Settings.MinMonitors,
 		"PROVIDER_MAX_DISCOVERED": &cfg.Settings.MaxDiscovered,
 	} {
 		raw := os.Getenv(name)
@@ -168,8 +179,8 @@ func LoadConfig() (Config, error) {
 			continue
 		}
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 || (n == 0 && name == "PROVIDER_MIN_USERS") {
-			return Config{}, fmt.Errorf("%s must be a whole number, at least 1 for PROVIDER_MIN_USERS and 0 for PROVIDER_MAX_DISCOVERED", name)
+		if err != nil || n < 0 || (n == 0 && name == "PROVIDER_MIN_MONITORS") {
+			return Config{}, fmt.Errorf("%s must be a whole number, at least 1 for PROVIDER_MIN_MONITORS and 0 for PROVIDER_MAX_DISCOVERED", name)
 		}
 		*target = n
 		cfg.SettingsFromEnv = append(cfg.SettingsFromEnv, name)

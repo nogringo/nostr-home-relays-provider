@@ -128,7 +128,8 @@ type settingsData struct {
 	ProbeInterval string
 	JoinAfter     string
 	LeaveAfter    string
-	MinUsers      string
+	MonitorRelays string
+	MinMonitors   string
 	MaxDiscovered string
 	PublishRelays string
 	Errors        map[string]string
@@ -142,7 +143,8 @@ func (s *Site) settings(w http.ResponseWriter, r *http.Request) {
 		ProbeInterval: amount(settings.ProbeInterval, time.Minute),
 		JoinAfter:     amount(settings.JoinAfter, time.Hour),
 		LeaveAfter:    amount(settings.LeaveAfter, time.Hour),
-		MinUsers:      strconv.Itoa(settings.MinUsers),
+		MonitorRelays: strings.Join(settings.MonitorRelays, "\n"),
+		MinMonitors:   strconv.Itoa(settings.MinMonitors),
 		MaxDiscovered: strconv.Itoa(settings.MaxDiscovered),
 		PublishRelays: strings.Join(settings.PublishRelays, "\n"),
 	})
@@ -153,7 +155,8 @@ func (s *Site) saveSettings(w http.ResponseWriter, r *http.Request) {
 		ProbeInterval: strings.TrimSpace(r.PostFormValue("probe_interval")),
 		JoinAfter:     strings.TrimSpace(r.PostFormValue("join_after")),
 		LeaveAfter:    strings.TrimSpace(r.PostFormValue("leave_after")),
-		MinUsers:      strings.TrimSpace(r.PostFormValue("min_users")),
+		MonitorRelays: strings.TrimSpace(r.PostFormValue("monitor_relays")),
+		MinMonitors:   strings.TrimSpace(r.PostFormValue("min_monitors")),
 		MaxDiscovered: strings.TrimSpace(r.PostFormValue("max_discovered")),
 		PublishRelays: strings.TrimSpace(r.PostFormValue("publish_relays")),
 		Errors:        map[string]string{},
@@ -171,8 +174,11 @@ func (s *Site) saveSettings(w http.ResponseWriter, r *http.Request) {
 		form.Errors["leave_after"] = "Enter a number of hours above 0."
 	}
 	var err error
-	if settings.MinUsers, err = strconv.Atoi(form.MinUsers); err != nil || settings.MinUsers < 1 {
-		form.Errors["min_users"] = "Enter a whole number of users, 1 or more."
+	if settings.MonitorRelays, err = provider.ParseRelays(form.MonitorRelays); err != nil {
+		form.Errors["monitor_relays"] = "Enter one wss:// URL per line: " + sentence(err.Error())
+	}
+	if settings.MinMonitors, err = strconv.Atoi(form.MinMonitors); err != nil || settings.MinMonitors < 1 {
+		form.Errors["min_monitors"] = "Enter a whole number of monitors, 1 or more."
 	}
 	if settings.MaxDiscovered, err = strconv.Atoi(form.MaxDiscovered); err != nil || settings.MaxDiscovered < 0 {
 		form.Errors["max_discovered"] = "Enter a whole number of relays, or 0 to turn discovery off."

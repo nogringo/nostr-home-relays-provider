@@ -22,7 +22,7 @@ type State struct {
 	SessionSecret []byte        `json:"sessionSecret,omitempty"`
 
 	Relays map[string]*Relay `json:"relays"`
-	// The candidates found by the last discovery, the most named first.
+	// The candidates found by the last discovery, the ones seen by the most monitors first.
 	Discovered   []string  `json:"discovered,omitempty"`
 	DiscoveredAt time.Time `json:"discoveredAt,omitzero"`
 	// Discovered relays dropped after failing for too long, kept out of discovery for a while.
@@ -56,8 +56,8 @@ type Relay struct {
 	LastError string    `json:"lastError,omitempty"`
 	// created_at of the newest relay list of ours the relay was seen serving.
 	HeldAt nostr.Timestamp `json:"heldAt,omitempty"`
-	// Pubkeys naming the relay in their relay list, at the last discovery.
-	Users int `json:"users,omitempty"`
+	// Monitors that reached the relay in the last day, at the last discovery.
+	Monitors int `json:"monitors,omitempty"`
 }
 
 type outcome struct {
@@ -130,8 +130,8 @@ func (s *State) listed() []string {
 	return urls
 }
 
-// candidates returns every relay to probe: the pinned ones, the discovered ones, the most named
-// first, and the listed ones that are neither any more.
+// candidates returns every relay to probe: the pinned ones, the discovered ones, the ones seen by
+// the most monitors first, and the listed ones that are neither any more.
 func (s *State) candidates() []string {
 	return union(union(s.Settings.Candidates, s.Discovered), s.listed())
 }
@@ -214,8 +214,8 @@ func (s *State) joinsThisWeek(now time.Time) int {
 // update records a round of probes and moves relays on and off the list. During the start-up, a
 // relay joins as soon as it passes. Afterwards every change moves the home relays of some users,
 // so a relay joins after passing every probe for JoinAfter, in turn under GrowthPerWeek. A list
-// shorter than homerelays.Count takes every pinned relay that passes at once, then the most named
-// discovered ones until it is full. A relay leaves after failing every probe for LeaveAfter, or as
+// shorter than homerelays.Count takes every pinned relay that passes at once, then the discovered
+// ones seen by the most monitors until it is full. A relay leaves after failing every probe for LeaveAfter, or as
 // soon as its run of passed probes ends while on trial.
 func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left []string) {
 	settings := s.Settings
@@ -274,9 +274,9 @@ func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left
 	return joined, left
 }
 
-// discover makes candidates of the MaxDiscovered relays named by the most pubkeys, at least
-// MinUsers each. users counts the pubkeys naming each relay.
-func (s *State) discover(users map[string]int, now time.Time) (added, dropped []string) {
+// discover makes candidates of the MaxDiscovered relays seen by the most monitors, at least
+// MinMonitors each. monitors counts the monitors that reached each relay.
+func (s *State) discover(monitors map[string]int, now time.Time) (added, dropped []string) {
 	for url, at := range s.Forgotten {
 		if now.Sub(at) >= RediscoverAfter {
 			delete(s.Forgotten, url)
@@ -284,14 +284,14 @@ func (s *State) discover(users map[string]int, now time.Time) (added, dropped []
 	}
 
 	var found []string
-	for url, n := range users {
+	for url, n := range monitors {
 		_, forgotten := s.Forgotten[url]
-		if n >= s.Settings.MinUsers && !forgotten && publicRelay(url) &&
+		if n >= s.Settings.MinMonitors && !forgotten && publicRelay(url) &&
 			!slices.Contains(s.Settings.Candidates, url) && !slices.Contains(s.Settings.Excluded, url) {
 			found = append(found, url)
 		}
 	}
-	slices.SortFunc(found, func(a, b string) int { return cmp.Or(cmp.Compare(users[b], users[a]), cmp.Compare(a, b)) })
+	slices.SortFunc(found, func(a, b string) int { return cmp.Or(cmp.Compare(monitors[b], monitors[a]), cmp.Compare(a, b)) })
 	found = found[:min(len(found), s.Settings.MaxDiscovered)]
 
 	for _, url := range found {
@@ -309,7 +309,7 @@ func (s *State) discover(users map[string]int, now time.Time) (added, dropped []
 	}
 	s.Discovered, s.DiscoveredAt = found, now
 	for _, url := range s.candidates() {
-		s.relay(url).Users = users[url]
+		s.relay(url).Monitors = monitors[url]
 	}
 
 	slices.Sort(added)

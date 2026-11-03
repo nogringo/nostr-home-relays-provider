@@ -428,7 +428,8 @@ func (p *Provider) SetSettings(settings Settings) error {
 	current := p.state.Settings
 	settings = settings.clone()
 	settings.Candidates, settings.Excluded = current.Candidates, current.Excluded
-	if settings.MinUsers != current.MinUsers || settings.MaxDiscovered != current.MaxDiscovered {
+	if settings.MinMonitors != current.MinMonitors || settings.MaxDiscovered != current.MaxDiscovered ||
+		!slices.Equal(settings.MonitorRelays, current.MonitorRelays) {
 		p.state.DiscoveredAt, p.runNow = time.Time{}, true
 	}
 	p.state.Settings = &settings
@@ -466,7 +467,7 @@ type Status struct {
 	Settings Settings
 	// nil until a list is published.
 	List *nostr.Event
-	// The candidates, listed ones first, then the most named.
+	// The candidates, listed ones first, then the ones seen by the most monitors.
 	Relays       []RelayStatus
 	LastRound    time.Time
 	NextRound    time.Time
@@ -553,7 +554,7 @@ func (p *Provider) Status() Status {
 			}
 			return 1
 		}
-		return cmp.Or(cmp.Compare(b.Users, a.Users), cmp.Compare(a.URL, b.URL))
+		return cmp.Or(cmp.Compare(b.Monitors, a.Monitors), cmp.Compare(a.URL, b.URL))
 	})
 	return status
 }

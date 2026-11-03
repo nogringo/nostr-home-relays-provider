@@ -195,15 +195,15 @@ func origin(relay provider.RelayStatus) string {
 	case relay.Discovered:
 		origin = "Discovered"
 	}
-	if relay.Users > 0 {
-		named := "named by " + number(relay.Users) + " users"
-		if relay.Users == 1 {
-			named = "named by 1 user"
+	if relay.Monitors > 0 {
+		seen := "seen by " + number(relay.Monitors) + " monitors"
+		if relay.Monitors == 1 {
+			seen = "seen by 1 monitor"
 		}
 		if origin == "" {
-			return sentence(named)
+			return sentence(seen)
 		}
-		origin += ", " + named
+		origin += ", " + seen
 	}
 	return origin
 }
@@ -219,8 +219,8 @@ func rules(settings provider.Settings) []string {
 	rules := []string{"Candidates are pinned by the admin: discovery is off."}
 	if settings.MaxDiscovered > 0 {
 		rules = []string{
-			fmt.Sprintf("Once a day, the provider reads the newest relay lists (NIP-65) on the listed relays, "+
-				"and makes candidates of the %d relays named by the most pubkeys, at least %d each.", settings.MaxDiscovered, settings.MinUsers),
+			fmt.Sprintf("Once a day, the provider reads the relay reports (NIP-66) that monitors published in the last day, "+
+				"and makes candidates of the %d relays seen by the most monitors, at least %s each.", settings.MaxDiscovered, plural(settings.MinMonitors, "monitor")),
 			fmt.Sprintf("A discovered relay is dropped for %s once it has failed every probe for %s, "+
 				"or refused every probe for %s because it asks for payment, auth or proof of work, blocks the provider, or its domain does not exist.",
 				span(provider.RediscoverAfter), span(provider.ForgetAfter), span(provider.ForgetRefusingAfter)),
@@ -233,7 +233,7 @@ func rules(settings provider.Settings) []string {
 			span(provider.StartUp(settings.JoinAfter))),
 		fmt.Sprintf("After the start-up, a relay joins once it has passed every probe for %s, in turn: the list grows by an eighth of its size a week at most, "+
 			"so that the home relays of each user change by about one a week.", joinAfter),
-		fmt.Sprintf("While the list has fewer than %d relays, pinned relays join as soon as they pass, then the most named discovered ones.", homerelays.Count),
+		fmt.Sprintf("While the list has fewer than %d relays, pinned relays join as soon as they pass, then the discovered ones seen by the most monitors.", homerelays.Count),
 		fmt.Sprintf("A relay listed before it passed every probe for %s is on trial: until it has, it leaves as soon as it fails beyond a brief outage.", joinAfter),
 		fmt.Sprintf("Any other listed relay leaves once it has failed every probe for %s.", span(settings.LeaveAfter)),
 		fmt.Sprintf("A run of passed probes goes on through one outage a day shorter than %s, unless the relay lost the relay list it held or refuses by policy.",

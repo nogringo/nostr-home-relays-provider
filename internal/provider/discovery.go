@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"math/rand/v2"
 	"net"
 	"net/url"
 	"slices"
@@ -17,14 +16,11 @@ import (
 
 const (
 	discoveryInterval = 24 * time.Hour
-	// Listed relays read by a discovery, drawn at random, and the newest relay lists read on each.
-	discoverySources = 10
-	listsPerSource   = 2000
-	listsPerPage     = 500
-	// NIP-65 asks for a few relays. Longer lists come from accounts that write everywhere, and a
-	// few hundred of them would choose half the candidates.
-	maxListRelays       = 20
-	discoveryTimeout    = time.Minute
+	// A monitor that has not reported on a relay for a day no longer reaches it.
+	reportedWithin      = 24 * time.Hour
+	reportsPerPage      = 500
+	reportsPerSource    = 100_000
+	discoveryTimeout    = 3 * time.Minute
 	ForgetAfter         = 7 * 24 * time.Hour
 	ForgetRefusingAfter = 24 * time.Hour
 	RediscoverAfter     = 30 * 24 * time.Hour
@@ -36,57 +32,62 @@ func (p *Provider) discoveryDue() bool {
 	return time.Since(p.state.DiscoveredAt) >= discoveryInterval
 }
 
-// Discover reads the newest relay lists on the listed relays (on the pinned candidates until there
-// is a list), counts the pubkeys naming each relay, and makes candidates of the most named.
+// Discover reads the relay reports (NIP-66) the monitors published on the monitor relays in the
+// last day, counts the monitors that reached each relay, and makes candidates of the relays seen by
+// the most. What the reports say of a relay's requirements is left to the probe to find out.
 func (p *Provider) Discover(ctx context.Context) error {
 	p.mu.Lock()
-	sources := p.state.listed()
-	if len(sources) == 0 {
-		sources = slices.Clone(p.state.Settings.Candidates)
-	}
-	rand.Shuffle(len(sources), func(i, j int) { sources[i], sources[j] = sources[j], sources[i] })
-	sources = sources[:min(len(sources), discoverySources)]
+	sources := slices.Clone(p.state.Settings.MonitorRelays)
 	enabled := p.state.Settings.MaxDiscovered > 0
 	p.mu.Unlock()
 
-	type namedBy struct {
-		at     nostr.Timestamp
-		relays []string
-	}
 	var mu sync.Mutex
-	newest := map[nostr.PubKey]namedBy{}
+	// The monitors that reported on each relay.
+	reports := map[string]map[nostr.PubKey]bool{}
+	failed := 0
 	if enabled {
+		since := nostr.Timestamp(time.Now().Add(-reportedWithin).Unix())
 		p.forEach(ctx, sources, func(url string) {
-			err := readRelayLists(ctx, url, func(event nostr.Event) {
+			err := readReports(ctx, url, since, func(event nostr.Event) {
+				relay, ok := reportedRelay(event)
+				if !ok {
+					return
+				}
 				mu.Lock()
 				defer mu.Unlock()
-				if current, ok := newest[event.PubKey]; !ok || event.CreatedAt > current.at {
-					newest[event.PubKey] = namedBy{event.CreatedAt, namedRelays(event)}
+				if reports[relay] == nil {
+					reports[relay] = map[nostr.PubKey]bool{}
 				}
+				reports[relay][event.PubKey] = true
 			})
 			if err != nil {
-				p.log.Printf("discovery: reading the relay lists on %s failed: %v", url, err)
+				p.log.Printf("discovery: reading the relay reports on %s failed: %v", url, err)
+				mu.Lock()
+				failed++
+				mu.Unlock()
 			}
 		})
 		if ctx.Err() != nil {
 			return nil
 		}
+		// Dropping every discovered relay would throw away their probes: the next round tries again.
+		if failed > 0 && failed == len(sources) {
+			p.log.Printf("discovery: no monitor relay could be read, candidates kept")
+			return nil
+		}
 	}
 
-	users := map[string]int{}
-	skipped := 0
-	for _, list := range newest {
-		if len(list.relays) > maxListRelays {
-			skipped++
-			continue
-		}
-		for _, url := range list.relays {
-			users[url]++
+	monitors := map[string]int{}
+	seen := map[nostr.PubKey]bool{}
+	for url, byMonitor := range reports {
+		monitors[url] = len(byMonitor)
+		for monitor := range byMonitor {
+			seen[monitor] = true
 		}
 	}
 
 	p.mu.Lock()
-	added, dropped := p.state.discover(users, time.Now())
+	added, dropped := p.state.discover(monitors, time.Now())
 	found := len(p.state.Discovered)
 	err := p.state.save(p.statePath)
 	p.mu.Unlock()
@@ -95,15 +96,16 @@ func (p *Provider) Discover(ctx context.Context) error {
 	}
 
 	if enabled {
-		p.log.Printf("discovery: %d relay lists read on %d relays, %d naming more than %d relays skipped, %d candidates found (%d new, %d dropped)",
-			len(newest), len(sources), skipped, maxListRelays, found, len(added), len(dropped))
+		p.log.Printf("discovery: %d monitors reported on %d relays, read on %d monitor relays, %d candidates found (%d new, %d dropped)",
+			len(seen), len(reports), len(sources), found, len(added), len(dropped))
 	}
 	return nil
 }
 
-// readRelayLists hands every relay list a relay serves to handle, newest first, up to listsPerSource.
-// A second shared by more lists than a page holds loses the rest of them, which a sample can afford.
-func readRelayLists(ctx context.Context, url string, handle func(nostr.Event)) error {
+// readReports hands every relay report a relay serves since then to handle, newest first, up to
+// reportsPerSource. Monitors publish in bursts, so each page starts at the second the previous
+// one ended on, and the reports seen already are skipped.
+func readReports(ctx context.Context, url string, since nostr.Timestamp, handle func(nostr.Event)) error {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
 	relay, err := connect(ctx, url)
@@ -111,36 +113,41 @@ func readRelayLists(ctx context.Context, url string, handle func(nostr.Event)) e
 		return err
 	}
 
-	filter := nostr.Filter{Kinds: []nostr.Kind{nostr.KindRelayListMetadata}, Limit: listsPerPage}
-	for read := 0; read < listsPerSource; {
+	filter := nostr.Filter{Kinds: []nostr.Kind{nostr.KindRelayDiscovery}, Since: since, Limit: reportsPerPage}
+	handled := map[nostr.ID]bool{}
+	for len(handled) < reportsPerSource {
 		page, err := query(ctx, relay, filter)
-		if err != nil || len(page) == 0 {
+		if err != nil {
 			return err
 		}
-		oldest := page[0].CreatedAt
+		oldest, fresh := nostr.Timestamp(0), 0
 		for _, event := range page {
-			handle(event)
-			oldest = min(oldest, event.CreatedAt)
+			if oldest == 0 || event.CreatedAt < oldest {
+				oldest = event.CreatedAt
+			}
+			if !handled[event.ID] {
+				handled[event.ID] = true
+				handle(event)
+				fresh++
+			}
 		}
-		read += len(page)
-		// A relay that ignores until would serve the same page forever.
-		if oldest <= 1 || (filter.Until != 0 && oldest > filter.Until) {
+		// Also ends on a relay that ignores until, which serves the same page again.
+		if fresh == 0 {
 			return nil
 		}
-		filter.Until = oldest - 1
+		filter.Until = oldest
 	}
 	return nil
 }
 
-// namedRelays returns the public relays of a NIP-65 list, normalized.
-func namedRelays(event nostr.Event) []string {
-	var relays []string
-	for tag := range event.Tags.FindAll("r") {
-		if url, err := homerelays.Normalize(tag[1]); err == nil && publicRelay(url) && !slices.Contains(relays, url) {
-			relays = append(relays, url)
-		}
+// reportedRelay returns the public relay a report is about, normalized.
+func reportedRelay(event nostr.Event) (string, bool) {
+	tag := event.Tags.Find("d")
+	if tag == nil {
+		return "", false
 	}
-	return relays
+	url, err := homerelays.Normalize(tag[1])
+	return url, err == nil && publicRelay(url)
 }
 
 // publicRelay accepts the wss:// relays anyone can reach: not an IP address, a local name or an onion.

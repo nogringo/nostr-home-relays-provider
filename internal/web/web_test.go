@@ -184,15 +184,16 @@ func TestPinExcludeAndAllowCandidates(t *testing.T) {
 func TestSaveSettings(t *testing.T) {
 	ts := newSignedInSite(t)
 
-	form := url.Values{"probe_interval": {"30"}, "join_after": {"1.5"}, "leave_after": {"48"}, "min_users": {"25"}, "max_discovered": {"0"},
-		"publish_relays": {"wss://a.example.com/\nWSS://B.example.com"}}
+	form := url.Values{"probe_interval": {"30"}, "join_after": {"1.5"}, "leave_after": {"48"}, "min_monitors": {"3"}, "max_discovered": {"0"},
+		"publish_relays": {"wss://a.example.com/\nWSS://B.example.com"}, "monitor_relays": {"wss://monitors.example.com/"}}
 	if status, body := ts.postForm(t, "/admin/settings", form, ""); status != http.StatusSeeOther {
 		t.Fatalf("got %d %s", status, body)
 	}
 	settings := ts.Provider.Status().Settings
 	if settings.ProbeInterval != 30*time.Minute || settings.JoinAfter != 90*time.Minute || settings.LeaveAfter != 48*time.Hour ||
-		settings.MinUsers != 25 || settings.MaxDiscovered != 0 ||
-		!slices.Equal(settings.PublishRelays, []string{"wss://a.example.com", "wss://b.example.com"}) {
+		settings.MinMonitors != 3 || settings.MaxDiscovered != 0 ||
+		!slices.Equal(settings.PublishRelays, []string{"wss://a.example.com", "wss://b.example.com"}) ||
+		!slices.Equal(settings.MonitorRelays, []string{"wss://monitors.example.com"}) {
 		t.Fatalf("settings %+v", settings)
 	}
 
@@ -201,7 +202,8 @@ func TestSaveSettings(t *testing.T) {
 		"join_after":     "0",
 		"leave_after":    "soon",
 		"publish_relays": "relay.example.com",
-		"min_users":      "0",
+		"monitor_relays": "monitors.example.com",
+		"min_monitors":   "0",
 		"max_discovered": "-1",
 	} {
 		bad := url.Values{}
@@ -248,10 +250,10 @@ func TestPagesRender(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/", []string{"Show home relays", "naddr1", "/list.json", "Listed, on trial", "starting up until", "How relays are chosen", "Show the event"}},
+		{"/", []string{"Show home relays", "naddr1", "/list.json", "Listed, on trial", "starting up until", "How relays are chosen", "NIP-66", "Show the event"}},
 		{"/" + npub, []string{"Home relays", npub, "Distance", ".json"}},
 		{"/admin", []string{"relays listed", "Run a round now", "End the start-up", "Exclude", "Pin a candidate", "Pinned", "Discovery runs before the next round"}},
-		{"/admin/settings", []string{`value="60"`, `value="168"`, `value="72"`, `value="10"`, `value="100"`, "Save settings", "npub1"}},
+		{"/admin/settings", []string{`value="60"`, `value="168"`, `value="72"`, `value="1"`, `value="100"`, "Monitor relays", "Save settings", "npub1"}},
 		{"/static/admin.js", []string{"signEvent", "data-confirm"}},
 		{"/robots.txt", []string{"Disallow: /admin"}},
 	} {
@@ -298,7 +300,7 @@ func newTestSite(t *testing.T, fixedAdmin *nostr.PubKey) *testSite {
 			ProbeInterval: time.Hour,
 			JoinAfter:     7 * 24 * time.Hour,
 			LeaveAfter:    3 * 24 * time.Hour,
-			MinUsers:      10,
+			MinMonitors:   1,
 			MaxDiscovered: 100,
 		},
 	}, log.New(io.Discard, "", 0))

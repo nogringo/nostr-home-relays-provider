@@ -234,42 +234,53 @@ func TestExcludeTakesARelayOffTheListAtOnce(t *testing.T) {
 	}
 }
 
-func TestDiscoverCountsThePubkeysNamingEachRelay(t *testing.T) {
-	seed := newTestRelay(t)
-	p := testProvider(t, nostr.Generate(), []string{seed.url})
-	p.state.Settings.MinUsers, p.state.Settings.MaxDiscovered = 10, 100
+func TestDiscoverCountsTheMonitorsReachingEachRelay(t *testing.T) {
+	source := newTestRelay(t)
+	p := testProvider(t, nostr.Generate(), []string{"wss://pinned.example.com"})
+	p.state.Settings.MonitorRelays = []string{source.url}
+	p.state.Settings.MinMonitors, p.state.Settings.MaxDiscovered = 2, 100
 
-	// More lists than a page holds, so that discovery reads several pages, the newest of them naming
-	// too many relays to count.
-	const lists, bulk = listsPerPage + 200, 12
-	for i := range lists {
-		tags := nostr.Tags{{"r", "wss://popular.example.com"}, {"r", "ws://127.0.0.1:1"}}
-		if i < 5 {
-			tags = append(tags, nostr.Tag{"r", "wss://rare.example.com"})
-		}
-		if i >= lists-bulk {
-			for j := range maxListRelays {
-				tags = append(tags, nostr.Tag{"r", fmt.Sprintf("wss://bulk%d.example.com", j)})
-			}
-		}
-		event := nostr.Event{Kind: nostr.KindRelayListMetadata, CreatedAt: nostr.Timestamp(1_700_000_000 + i), Tags: tags}
-		if err := event.Sign(nostr.Generate()); err != nil {
+	report := func(monitor nostr.SecretKey, at nostr.Timestamp, relay string) {
+		t.Helper()
+		// Discovery leaves the requirements to the probe.
+		event := nostr.Event{Kind: nostr.KindRelayDiscovery, CreatedAt: at, Tags: nostr.Tags{{"d", relay}, {"R", "payment"}}}
+		if err := event.Sign(monitor); err != nil {
 			t.Fatal(err)
 		}
-		if err := seed.store.SaveEvent(event); err != nil {
+		if err := source.store.SaveEvent(event); err != nil {
 			t.Fatal(err)
 		}
+	}
+	now := nostr.Now()
+	stale := now - nostr.Timestamp(reportedWithin/time.Second) - 60
+	// Older than a page of reports, so that discovery reads several pages to find them.
+	burst := now - 600
+	monitors := []nostr.SecretKey{nostr.Generate(), nostr.Generate(), nostr.Generate()}
+	for _, monitor := range monitors {
+		report(monitor, burst, "wss://popular.example.com/")
+		report(monitor, stale, "wss://stale.example.com")
+	}
+	// A monitor reporting twice on a relay counts once.
+	report(monitors[0], burst-10, "wss://popular.example.com")
+	report(monitors[0], burst, "wss://second.example.com")
+	report(monitors[1], burst, "wss://second.example.com")
+	report(monitors[0], burst, "wss://rare.example.com")
+	report(monitors[1], burst, "ws://127.0.0.1:1")
+	report(monitors[2], burst, "ws://127.0.0.1:1")
+	// Several reports a second, as monitors publish in bursts, so that pages end within a second.
+	for i := range reportsPerPage + 200 {
+		report(monitors[i%len(monitors)], now-nostr.Timestamp(i/7), fmt.Sprintf("wss://relay%d.example.com", i))
 	}
 
 	if err := p.Discover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	status := p.Status()
-	if !slices.Equal(p.state.Discovered, []string{"wss://popular.example.com"}) {
+	if !slices.Equal(p.state.Discovered, []string{"wss://popular.example.com", "wss://second.example.com"}) {
 		t.Fatalf("discovered %v", p.state.Discovered)
 	}
-	if got := p.state.Relays["wss://popular.example.com"].Users; got != lists-bulk {
-		t.Fatalf("named by %d pubkeys, want %d", got, lists-bulk)
+	if got := p.state.Relays["wss://popular.example.com"].Monitors; got != 3 {
+		t.Fatalf("seen by %d monitors, want 3", got)
 	}
 	if status.DiscoveredAt.IsZero() || !slices.ContainsFunc(status.Relays, func(r RelayStatus) bool { return r.Discovered && r.URL == "wss://popular.example.com" }) {
 		t.Fatalf("status %+v", status.Relays)
@@ -278,14 +289,30 @@ func TestDiscoverCountsThePubkeysNamingEachRelay(t *testing.T) {
 	if err := p.Exclude("wss://popular.example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if p.Discover(context.Background()); len(p.state.Discovered) != 0 {
+	if p.Discover(context.Background()); slices.Contains(p.state.Discovered, "wss://popular.example.com") {
 		t.Fatalf("rediscovered an excluded relay: %v", p.state.Discovered)
 	}
 	if err := p.Allow("wss://popular.example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if p.Discover(context.Background()); !slices.Equal(p.state.Discovered, []string{"wss://popular.example.com"}) {
+	if p.Discover(context.Background()); !slices.Contains(p.state.Discovered, "wss://popular.example.com") {
 		t.Fatalf("discovered %v after allowing it again", p.state.Discovered)
+	}
+}
+
+func TestDiscoverKeepsTheCandidatesWhenNoMonitorRelayAnswers(t *testing.T) {
+	down := newTestRelay(t)
+	down.close()
+	p := testProvider(t, nostr.Generate(), []string{"wss://pinned.example.com"})
+	p.state.Settings.MonitorRelays = []string{down.url}
+	p.state.Settings.MinMonitors, p.state.Settings.MaxDiscovered = 1, 100
+	p.state.discover(map[string]int{"wss://found.example.com": 5}, start)
+
+	if err := p.Discover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.state.Discovered, []string{"wss://found.example.com"}) || !p.state.DiscoveredAt.Equal(start) {
+		t.Fatalf("discovered %v at %v", p.state.Discovered, p.state.DiscoveredAt)
 	}
 }
 
@@ -298,7 +325,8 @@ func TestSettingsAddedLaterStartAtTheirDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Settings.MinUsers != 10 || state.Settings.MaxDiscovered != 100 || state.Settings.JoinAfter != time.Hour ||
+	if state.Settings.MinMonitors != 1 || state.Settings.MaxDiscovered != 100 || state.Settings.JoinAfter != time.Hour ||
+		!slices.Equal(state.Settings.MonitorRelays, defaultMonitorRelays) ||
 		!slices.Equal(state.Settings.Candidates, []string{"wss://a.example.com"}) {
 		t.Fatalf("settings %+v", state.Settings)
 	}

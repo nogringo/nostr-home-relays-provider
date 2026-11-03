@@ -10,10 +10,10 @@ The list is a [generic list](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n
 
 The candidates are the pinned relays (the 16 of the spec's example by default) and the relays found by discovery.
 
-Once a day, discovery reads the newest relay lists (NIP-65) on up to 10 listed relays, drawn at random, 2,000 lists from each. It counts the pubkeys naming each relay, leaving out the lists that name more than 20 relays (NIP-65 asks for a few, and the few hundred accounts that write everywhere would otherwise choose half the candidates), and makes candidates of the 100 most named public `wss://` relays named by at least 10 pubkeys. A relay named by many people is a real relay in service, where clients already write. No NIP-66 monitor is needed: the probe decides anyway.
+Once a day, discovery reads the relay reports (NIP-66, kind 30166) that monitors published in the last day on the monitor relays (`wss://monitorlizard.nostr1.com`, `wss://relay.nostr.watch` and `wss://relaypag.es` by default). Finding the relays the network can reach is a job of its own, and the monitors do it. Discovery counts the monitors that reached each public `wss://` relay, and makes candidates of the 100 seen by the most, at least 1 each. It does not go by what the reports say of a relay's requirements: the probe finds out whether the relay takes relay lists from anyone.
 
 - A discovered relay that fails every probe for 7 days is dropped, and not discovered again for 30 days, so that dead relays do not hold the places of live ones. A relay that refuses every probe for a day is dropped the same way: it asks for payment, auth or proof of work, blocks the provider (the NIP-01 prefixes `auth-required`, `blocked`, `invalid`, `mute`, `pow` and `restricted`), or its domain does not exist.
-- A discovered relay that falls out of the 100 is dropped, unless it is listed: a listed relay stays as long as it passes its probes.
+- A discovered relay that falls out of the 100, or that no monitor reached for a day, is dropped, unless it is listed: a listed relay stays as long as it passes its probes.
 - A pinned relay is never dropped by discovery.
 - An excluded relay leaves the list at once and is never discovered again, until the admin allows it again.
 
@@ -26,14 +26,14 @@ A run of passed probes goes on through a brief outage: up to 3 hours, once a day
 Each change to the list moves the home relays of some users, so the list changes slowly:
 
 - A new list starts up: nobody relies on it yet, so moving home relays costs nothing, and every candidate joins as soon as it passes. The start-up lasts 14 days (twice the join delay), or until the admin ends it, which they do when they announce the list. A list taken over after a lost state is already in use, so it does not start up.
-- After the start-up, a relay joins after passing every probe for 7 days, in turn: the list grows by an eighth of its size a week at most, so that the home relays of each user change by about one a week. The most named relays join first.
+- After the start-up, a relay joins after passing every probe for 7 days, in turn: the list grows by an eighth of its size a week at most, so that the home relays of each user change by about one a week. The relays seen by the most monitors join first.
 - A relay listed before it passed every probe for 7 days is on trial: until it has, it leaves as soon as it fails beyond a brief outage. Ending the start-up early keeps that bar for every relay on the list.
 - Any other listed relay leaves after failing every probe for 3 days.
-- While the list has fewer than 8 relays, the pinned relays join as soon as they pass, then the most named discovered ones until it has 8.
+- While the list has fewer than 8 relays, the pinned relays join as soon as they pass, then the discovered ones seen by the most monitors until it has 8.
 - A round where more than half of the relays that passed their last probe fail is ignored: the provider is more likely offline than the relays. Relays that kept failing do not count, so that they cannot block every round.
 - An empty list is never published.
 
-Counting pubkeys can be gamed, since keys cost nothing. A relay pushed that way still has to pass 7 days of probes to stay listed, and a listed relay that serves only the provider's own relay list would take one home relay out of 8 from the users it lands on.
+A monitor can report wrongly, by mistake or on purpose. A relay pushed that way still has to pass 7 days of probes to stay listed, and a listed relay that serves only the provider's own relay list would take one home relay out of 8 from the users it lands on.
 
 After each round, the list is published to every listed relay and to the publish relays. A new version is signed only when its relays change. The provider's own relay list points to its home relays on its own list.
 
@@ -70,7 +70,7 @@ The home page shows the list, the address to point a client to, and the candidat
 
 The admin interface is at `/admin`. On first start, the provider logs a one-time setup link: open it and sign with a NIP-07 browser extension to become the admin. To set the admin in advance instead, set `PROVIDER_ADMIN_PUBKEY`.
 
-The admin pins and excludes candidates, allows excluded relays again, runs a round at once, ends the start-up or starts the list up again, and changes the probe interval, the join and leave delays, the discovery limits and the publish relays. A pinned relay is tested at once, then joins by the rules above: there is no way to force a relay onto the list, since that would skip the test the stability of the list relies on. An excluded relay leaves at once.
+The admin pins and excludes candidates, allows excluded relays again, runs a round at once, ends the start-up or starts the list up again, and changes the probe interval, the join and leave delays, the monitor relays, the discovery limits and the publish relays. A pinned relay is tested at once, then joins by the rules above: there is no way to force a relay onto the list, since that would skip the test the stability of the list relies on. An excluded relay leaves at once.
 
 The settings are kept in the state file. The variables that set them are read on first start only.
 
@@ -93,8 +93,9 @@ Every variable is optional. Durations use Go's format, such as `90m` or `168h`.
 | `PROVIDER_PROBE_INTERVAL` | `1h` | First start only. Time between two rounds of probes, at least `1m`. |
 | `PROVIDER_JOIN_AFTER` | `168h` | First start only. How long a relay must pass every probe to join a list of 8 relays or more after the start-up, and how long a relay listed sooner stays on trial. The start-up lasts twice as long. |
 | `PROVIDER_LEAVE_AFTER` | `72h` | First start only. How long a listed relay must fail every probe to leave the list. |
-| `PROVIDER_MIN_USERS` | `10` | First start only. How many pubkeys must name a relay for discovery to make it a candidate. |
-| `PROVIDER_MAX_DISCOVERED` | `100` | First start only. How many of the most named relays discovery makes candidates. `0` turns discovery off. |
+| `PROVIDER_MONITOR_RELAYS` | `wss://monitorlizard.nostr1.com`, `wss://relay.nostr.watch`, `wss://relaypag.es` | First start only. Relays where discovery reads the NIP-66 relay reports. |
+| `PROVIDER_MIN_MONITORS` | `1` | First start only. How many monitors must have reached a relay in the last day for discovery to make it a candidate. |
+| `PROVIDER_MAX_DISCOVERED` | `100` | First start only. How many of the relays seen by the most monitors discovery makes candidates. `0` turns discovery off. |
 
 ## Tests
 

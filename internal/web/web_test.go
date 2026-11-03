@@ -250,11 +250,12 @@ func TestPagesRender(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/", []string{"Show home relays", "naddr1", "/list.json", "Listed, on trial", "starting up until", "How relays are chosen", "NIP-66", "Show the event"}},
+		{"/", []string{`rel="icon"`, "Show home relays", "naddr1", "/list.json", "Listed, on trial", "starting up until", "How relays are chosen", "NIP-66", "Show the event"}},
 		{"/" + npub, []string{"Home relays", npub, "Distance", ".json"}},
 		{"/admin", []string{"relays listed", "Run a round now", "End the start-up", "Exclude", "Pin a candidate", "Pinned", "Discovery runs before the next round"}},
 		{"/admin/settings", []string{`value="60"`, `value="168"`, `value="72"`, `value="1"`, `value="100"`, "Monitor relays", "Save settings", "npub1"}},
 		{"/static/admin.js", []string{"signEvent", "data-confirm"}},
+		{"/static/favicon.svg", []string{"<svg"}},
 		{"/robots.txt", []string{"Disallow: /admin"}},
 		{"/healthz", []string{"ok"}},
 	} {
@@ -268,6 +269,12 @@ func TestPagesRender(t *testing.T) {
 				t.Errorf("%s: expected %q in the page", test.path, want)
 			}
 		}
+	}
+
+	favicon := ts.send(t, http.MethodGet, "/favicon.ico", "", nil, "", nil)
+	favicon.Body.Close()
+	if favicon.StatusCode != http.StatusMovedPermanently || favicon.Header.Get("Location") != "/static/favicon.svg" {
+		t.Errorf("favicon.ico: got %d to %q", favicon.StatusCode, favicon.Header.Get("Location"))
 	}
 }
 

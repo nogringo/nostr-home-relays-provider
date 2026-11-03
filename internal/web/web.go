@@ -72,6 +72,7 @@ func (s *Site) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /list.json", s.listJSON)
 	mux.HandleFunc("GET /{pubkey}", s.homeRelays)
 	mux.HandleFunc("GET /robots.txt", robots)
+	mux.Handle("GET /favicon.ico", http.RedirectHandler("/static/favicon.svg", http.StatusMovedPermanently))
 	mux.HandleFunc("GET /healthz", s.health)
 	static, _ := fs.Sub(files, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))

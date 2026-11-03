@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -28,6 +29,81 @@ func TestRelayRowShowsABriefOutage(t *testing.T) {
 	}
 	if rules := rules(provider.DefaultSettings()); !strings.Contains(rules, "one outage a day shorter than 3 hours") {
 		t.Fatalf("rules %q", rules)
+	}
+}
+
+func TestRelaysViewShowsOneGroup(t *testing.T) {
+	now := time.Now()
+	listed := provider.RelayStatus{URL: "wss://listed.example.com"}
+	listed.Listed, listed.Passing, listed.LastProbe = true, true, now
+	tested := provider.RelayStatus{URL: "wss://tested.example.com"}
+	tested.Passing, tested.LastProbe = true, now
+	failing := provider.RelayStatus{URL: "wss://failing.example.com"}
+	failing.LastProbe = now
+	status := provider.Status{Relays: []provider.RelayStatus{listed, tested, failing}}
+
+	for group, want := range map[string][]string{
+		"":        {listed.URL},
+		"unknown": {listed.URL},
+		"testing": {tested.URL},
+		"failing": {failing.URL},
+		"all":     {listed.URL, tested.URL, failing.URL},
+	} {
+		var got []string
+		for _, row := range newRelaysView(status, false, group, 0).Relays {
+			got = append(got, row.URL)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, want %v", group, got, want)
+		}
+	}
+
+	view := newRelaysView(status, true, "failing", 1)
+	if view.Group != "failing" || view.Path != "/admin" {
+		t.Fatalf("view %+v", view)
+	}
+	for _, group := range view.Groups {
+		if group.Count != map[string]int{"listed": 1, "testing": 1, "failing": 1, "all": 3}[group.Value] || group.Current != (group.Value == "failing") {
+			t.Errorf("group %+v", group)
+		}
+	}
+	if view := newRelaysView(provider.Status{Relays: []provider.RelayStatus{failing}}, false, "", 0); view.Group != "all" || len(view.Relays) != 1 || view.Pages != nil {
+		t.Errorf("with no listed relay: shows %q, %d relays, pages %v", view.Group, len(view.Relays), view.Pages)
+	}
+}
+
+func TestRelaysViewShowsOnePage(t *testing.T) {
+	var status provider.Status
+	for i := range 2*relaysPerPage + 20 {
+		relay := provider.RelayStatus{URL: fmt.Sprintf("wss://%d.example.com", i)}
+		relay.Listed, relay.Passing = true, true
+		status.Relays = append(status.Relays, relay)
+	}
+
+	view := newRelaysView(status, false, "listed", 2)
+	if view.Page != 2 || len(view.Relays) != relaysPerPage || view.Relays[0].URL != "wss://50.example.com" || view.Shown != "51 to 100 of 120" {
+		t.Fatalf("page %d, %d relays from %s, shown %q", view.Page, len(view.Relays), view.Relays[0].URL, view.Shown)
+	}
+	if view.Previous != "/?relays=listed#relays" || view.Next != "/?relays=listed&page=3#relays" {
+		t.Errorf("previous %q, next %q", view.Previous, view.Next)
+	}
+	if last := newRelaysView(status, false, "listed", 99); last.Page != 3 || len(last.Relays) != 20 || last.Next != "" {
+		t.Errorf("past the end: page %d, %d relays, next %q", last.Page, len(last.Relays), last.Next)
+	}
+
+	for _, test := range []struct {
+		current, last int
+		want          []int
+	}{
+		{1, 3, []int{1, 2, 3}},
+		{1, 16, []int{1, 2, 3, 0, 16}},
+		{5, 16, []int{1, 2, 3, 4, 5, 6, 7, 0, 16}},
+		{6, 16, []int{1, 0, 4, 5, 6, 7, 8, 0, 16}},
+		{12, 16, []int{1, 0, 10, 11, 12, 13, 14, 15, 16}},
+	} {
+		if got := pageNumbers(test.current, test.last); !slices.Equal(got, test.want) {
+			t.Errorf("page %d of %d: got %v, want %v", test.current, test.last, got, test.want)
+		}
 	}
 }
 

@@ -33,13 +33,14 @@ type overviewData struct {
 }
 
 func (s *Site) overview(w http.ResponseWriter, r *http.Request) {
-	s.renderOverview(w, http.StatusOK, overviewData{})
+	s.renderOverview(w, r, http.StatusOK, overviewData{})
 }
 
-func (s *Site) renderOverview(w http.ResponseWriter, status int, data overviewData) {
+func (s *Site) renderOverview(w http.ResponseWriter, r *http.Request, status int, data overviewData) {
 	state := s.Provider.Status()
 	data.page = s.page("Relays", "overview")
-	data.relaysView = newRelaysView(state, true)
+	page, _ := strconv.Atoi(r.FormValue("page"))
+	data.relaysView = newRelaysView(state, true, r.FormValue("relays"), page)
 	data.Npub, data.Naddr = nip19.EncodeNpub(state.PubKey), s.Provider.Naddr()
 	data.JoinAfter = span(state.Settings.JoinAfter)
 	data.StartingUp = state.StartUpEnds.After(time.Now())
@@ -85,7 +86,7 @@ func (s *Site) round(w http.ResponseWriter, r *http.Request) {
 func (s *Site) setStartUp(on bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Provider.SetStartUp(on); err != nil {
-			s.renderOverview(w, http.StatusBadRequest, overviewData{StartUpError: sentence(err.Error())})
+			s.renderOverview(w, r, http.StatusBadRequest, overviewData{StartUpError: sentence(err.Error())})
 			return
 		}
 		http.Redirect(w, r, "/admin", http.StatusSeeOther)
@@ -95,7 +96,7 @@ func (s *Site) setStartUp(on bool) http.HandlerFunc {
 func (s *Site) addCandidate(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimSpace(r.PostFormValue("url"))
 	if _, err := s.Provider.AddCandidate(raw); err != nil {
-		s.renderOverview(w, http.StatusBadRequest, overviewData{Candidate: raw, CandidateError: sentence(err.Error())})
+		s.renderOverview(w, r, http.StatusBadRequest, overviewData{Candidate: raw, CandidateError: sentence(err.Error())})
 		return
 	}
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
@@ -103,15 +104,20 @@ func (s *Site) addCandidate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Site) excludeCandidate(w http.ResponseWriter, r *http.Request) {
 	if err := s.Provider.Exclude(r.PostFormValue("url")); err != nil {
-		s.renderOverview(w, http.StatusBadRequest, overviewData{ActionError: sentence(err.Error())})
+		s.renderOverview(w, r, http.StatusBadRequest, overviewData{ActionError: sentence(err.Error())})
 		return
 	}
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	target := "/admin"
+	if group := r.PostFormValue("relays"); isRelayGroup(group) {
+		page, _ := strconv.Atoi(r.PostFormValue("page"))
+		target = relaysLink(target, group, page)
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func (s *Site) allowRelay(w http.ResponseWriter, r *http.Request) {
 	if err := s.Provider.Allow(r.PostFormValue("url")); err != nil {
-		s.renderOverview(w, http.StatusBadRequest, overviewData{ActionError: sentence(err.Error())})
+		s.renderOverview(w, r, http.StatusBadRequest, overviewData{ActionError: sentence(err.Error())})
 		return
 	}
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)

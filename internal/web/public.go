@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,9 +20,38 @@ import (
 // The candidates table, shared by the home page and the admin overview.
 type relaysView struct {
 	Relays []relayRow
-	Rules  string
-	Admin  bool
+	Groups []relayGroup
+	// The group and page shown, picked with ?relays= and ?page=.
+	Group    string
+	Page     int
+	Pages    []relayPage
+	Previous string
+	Next     string
+	// Such as "51 to 100 of 226".
+	Shown string
+	Path  string
+	Rules string
+	Admin bool
 }
+
+type relayGroup struct {
+	Value   string
+	Name    string
+	Count   int
+	Href    string
+	Current bool
+}
+
+type relayPage struct {
+	// 0 stands for the pages skipped between two links.
+	Number  int
+	Href    string
+	Current bool
+}
+
+const relaysPerPage = 50
+
+var relayGroups = []relayGroup{{Value: "listed", Name: "Listed"}, {Value: "testing", Name: "Testing"}, {Value: "failing", Name: "Failing"}, {Value: "all", Name: "All"}}
 
 type relayRow struct {
 	URL    string
@@ -31,22 +62,94 @@ type relayRow struct {
 	Class  string
 	Detail string
 	Error  string
+	group  string
 }
 
-func newRelaysView(status provider.Status, admin bool) relaysView {
+// newRelaysView shows a page of one group of relays, the listed ones unless another is asked for.
+func newRelaysView(status provider.Status, admin bool, group string, page int) relaysView {
 	now := time.Now()
-	view := relaysView{Admin: admin, Rules: rules(status.Settings)}
+	view := relaysView{Admin: admin, Path: "/", Rules: rules(status.Settings)}
+	if admin {
+		view.Path = "/admin"
+	}
 	if status.StartUpEnds.After(now) {
 		view.Rules += " The list is starting up until " + status.StartUpEnds.UTC().Format("January 2") + "."
 	}
+	counts := map[string]int{"all": len(status.Relays)}
+	var rows []relayRow
 	for _, relay := range status.Relays {
-		view.Relays = append(view.Relays, newRelayRow(relay, status, now))
+		row := newRelayRow(relay, status, now)
+		counts[row.group]++
+		rows = append(rows, row)
+	}
+	if !isRelayGroup(group) {
+		group = "all"
+		if counts["listed"] > 0 {
+			group = "listed"
+		}
+	}
+	view.Group = group
+	for _, g := range relayGroups {
+		g.Count, g.Href, g.Current = counts[g.Value], relaysLink(view.Path, g.Value, 1), g.Value == group
+		view.Groups = append(view.Groups, g)
+	}
+	var shown []relayRow
+	for _, row := range rows {
+		if group == "all" || row.group == group {
+			shown = append(shown, row)
+		}
+	}
+	last := max(1, (len(shown)+relaysPerPage-1)/relaysPerPage)
+	view.Page = min(max(page, 1), last)
+	start, end := (view.Page-1)*relaysPerPage, min(view.Page*relaysPerPage, len(shown))
+	view.Relays = shown[start:end]
+	if last > 1 {
+		view.Shown = fmt.Sprintf("%s to %s of %s", number(start+1), number(end), number(len(shown)))
+		for _, n := range pageNumbers(view.Page, last) {
+			view.Pages = append(view.Pages, relayPage{Number: n, Href: relaysLink(view.Path, group, n), Current: n == view.Page})
+		}
+		if view.Page > 1 {
+			view.Previous = relaysLink(view.Path, group, view.Page-1)
+		}
+		if view.Page < last {
+			view.Next = relaysLink(view.Path, group, view.Page+1)
+		}
 	}
 	return view
 }
 
+func isRelayGroup(value string) bool {
+	return slices.ContainsFunc(relayGroups, func(g relayGroup) bool { return g.Value == value })
+}
+
+func relaysLink(path, group string, page int) string {
+	link := path + "?relays=" + group
+	if page > 1 {
+		link += "&page=" + strconv.Itoa(page)
+	}
+	return link + "#relays"
+}
+
+// pageNumbers lists the first and last pages and the two around the current one on each side, with 0 where pages are skipped.
+func pageNumbers(current, last int) []int {
+	var numbers []int
+	for n := 1; n <= last; n++ {
+		near := n >= current-2 && n <= current+2
+		// A single skipped page is shown instead.
+		if n == 1 || n == last || near || n == 2 && current == 5 || n == last-1 && current == last-4 {
+			numbers = append(numbers, n)
+		} else if numbers[len(numbers)-1] != 0 {
+			numbers = append(numbers, 0)
+		}
+	}
+	return numbers
+}
+
 func newRelayRow(relay provider.RelayStatus, status provider.Status, now time.Time) relayRow {
-	row := relayRow{URL: relay.URL, Listed: relay.Listed, Origin: origin(relay)}
+	row := relayRow{URL: relay.URL, Listed: relay.Listed, Origin: origin(relay), group: "testing"}
+	if relay.Listed {
+		row.group = "listed"
+	}
 	switch {
 	case relay.LastProbe.IsZero() && relay.Listed:
 		row.Status = "Listed, not tested yet"
@@ -81,7 +184,7 @@ func newRelayRow(relay provider.RelayStatus, status provider.Status, now time.Ti
 		row.Status = "Testing"
 		row.Detail = fmt.Sprintf("Passing for %s, joins %s if it keeps passing.", span(now.Sub(relay.Since)), when(relay.JoinsAt, now))
 	default:
-		row.Status, row.Class, row.Error = "Failing", "bad", relay.LastError
+		row.Status, row.Class, row.Error, row.group = "Failing", "bad", relay.LastError, "failing"
 		row.Detail = fmt.Sprintf("Failing for %s.", span(now.Sub(relay.Since)))
 	}
 	return row
@@ -161,7 +264,7 @@ type homeData struct {
 func (s *Site) home(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if query == "" {
-		s.renderHome(w, http.StatusOK, "", "")
+		s.renderHome(w, r, http.StatusOK, "", "")
 		return
 	}
 	if pubkey, err := provider.ParsePubKey(query); err == nil {
@@ -172,14 +275,15 @@ func (s *Site) home(w http.ResponseWriter, r *http.Request) {
 	if looksLikeNIP05(query) {
 		message = "NIP-05 addresses are looked up by your browser, which needs JavaScript for it. Enter an npub or a hex pubkey instead."
 	}
-	s.renderHome(w, http.StatusBadRequest, query, message)
+	s.renderHome(w, r, http.StatusBadRequest, query, message)
 }
 
-func (s *Site) renderHome(w http.ResponseWriter, status int, query, message string) {
+func (s *Site) renderHome(w http.ResponseWriter, r *http.Request, status int, query, message string) {
 	state := s.Provider.Status()
+	page, _ := strconv.Atoi(r.FormValue("page"))
 	data := homeData{
 		page:       s.publicPage("Home relays"),
-		relaysView: newRelaysView(state, false),
+		relaysView: newRelaysView(state, false, r.FormValue("relays"), page),
 		Query:      query,
 		Error:      message,
 		Count:      homerelays.Count,
@@ -226,7 +330,7 @@ func (s *Site) homeRelays(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "not a pubkey", http.StatusNotFound)
 			return
 		}
-		s.renderHome(w, http.StatusNotFound, key, "This address does not name a pubkey. Enter an npub, a hex pubkey or a NIP-05 address.")
+		s.renderHome(w, r, http.StatusNotFound, key, "This address does not name a pubkey. Enter an npub, a hex pubkey or a NIP-05 address.")
 		return
 	}
 	npub := nip19.EncodeNpub(pubkey)

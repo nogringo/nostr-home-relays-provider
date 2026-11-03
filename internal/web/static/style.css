@@ -70,16 +70,54 @@ a {
   gap: 1.25rem;
 }
 
-.bar nav a {
+.bar nav a,
+.filters a,
+.pages a {
   color: var(--ink-muted);
   text-decoration: none;
   padding-bottom: 0.2rem;
   border-bottom: 2px solid transparent;
 }
 
-.bar nav a[aria-current="page"] {
+.bar nav a[aria-current="page"],
+.filters a[aria-current="page"],
+.pages a[aria-current="page"] {
   color: var(--ink);
   border-bottom-color: var(--accent);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0.5rem 0 0.9rem;
+}
+
+.filters .count {
+  color: var(--ink-muted);
+  font-size: 0.85em;
+}
+
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  margin: 0.75rem 0 1rem;
+}
+
+.pages a {
+  min-width: 1.5rem;
+  text-align: center;
+}
+
+.pages span {
+  color: var(--ink-muted);
+}
+
+.pages .range {
+  margin-left: auto;
+  font-size: 0.85rem;
 }
 
 .bar form {
@@ -137,7 +175,6 @@ h2 {
 
 td.url {
   min-width: 14rem;
-  overflow-wrap: break-word;
 }
 
 .nowrap {
@@ -505,5 +542,18 @@ textarea {
   table.relays td.actions {
     grid-column: 2;
     grid-row: 1;
+  }
+
+  .pages {
+    column-gap: 0.5rem;
+  }
+
+  .pages .label {
+    display: none;
+  }
+
+  .pages .range {
+    flex-basis: 100%;
+    margin-left: 0;
   }
 }

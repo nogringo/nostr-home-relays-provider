@@ -13,7 +13,7 @@
 {{with .StartUpError}}<p class="error" role="alert">{{.}}</p>{{end}}
 </section>
 
-<section>
+<section id="relays">
 <h2>Candidates</h2>
 {{with .ActionError}}<p class="error" role="alert">{{.}}</p>{{end}}
 {{template "relays" .}}

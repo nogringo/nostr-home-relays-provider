@@ -64,7 +64,7 @@ Both answer any origin (CORS) and send an `ETag`, so a client can poll them chea
 
 ## Visitors
 
-The home page shows the list, the address to point a client to, and every candidate with the result of its probes: since when a relay is listed, when a tested relay joins, when a failing one leaves. Entering an npub, a hex pubkey or a NIP-05 address shows its home relays at `/<npub>`.
+The home page shows the list, the address to point a client to, and the candidates with the result of their probes: since when a relay is listed, when a tested relay joins, when a failing one leaves. It opens on the listed relays, 50 per page, and links above the table show the testing, failing or all candidates. Entering an npub, a hex pubkey or a NIP-05 address shows its home relays at `/<npub>`.
 
 ## Admin
 

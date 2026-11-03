@@ -156,8 +156,11 @@ func TestPinExcludeAndAllowCandidates(t *testing.T) {
 		t.Errorf("expected a post from another site to be refused, got %d", status)
 	}
 
-	if status, _ := ts.postForm(t, "/admin/candidates/exclude", url.Values{"url": {"wss://new.example.com"}}, ""); status != http.StatusSeeOther {
-		t.Fatalf("exclude: got %d", status)
+	form := url.Values{"url": {"wss://new.example.com"}, "relays": {"testing"}, "page": {"2"}}
+	response := ts.send(t, http.MethodPost, "/admin/candidates/exclude", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), "", nil)
+	response.Body.Close()
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/admin?relays=testing&page=2#relays" {
+		t.Fatalf("exclude: got %d to %q", response.StatusCode, response.Header.Get("Location"))
 	}
 	settings := ts.Provider.Status().Settings
 	if slices.Contains(settings.Candidates, "wss://new.example.com") || !slices.Equal(settings.Excluded, []string{"wss://new.example.com"}) {

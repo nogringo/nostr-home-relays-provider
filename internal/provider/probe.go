@@ -114,13 +114,28 @@ func publish(ctx context.Context, relay *nostr.Relay, event nostr.Event) error {
 }
 
 func newest(ctx context.Context, relay *nostr.Relay, filter nostr.Filter) (*nostr.Event, error) {
+	events, err := query(ctx, relay, filter)
+	if err != nil || len(events) == 0 {
+		return nil, err
+	}
+	latest := events[0]
+	for _, event := range events[1:] {
+		if event.CreatedAt > latest.CreatedAt {
+			latest = event
+		}
+	}
+	return &latest, nil
+}
+
+// query returns the stored events matching filter, up to the relay's EOSE.
+func query(ctx context.Context, relay *nostr.Relay, filter nostr.Filter) ([]nostr.Event, error) {
 	sub, err := relay.Subscribe(ctx, filter, nostr.SubscriptionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
 	}
 	defer sub.Unsub()
 
-	var latest *nostr.Event
+	var events []nostr.Event
 	for {
 		select {
 		case event, ok := <-sub.Events:
@@ -132,11 +147,9 @@ func newest(ctx context.Context, relay *nostr.Relay, filter nostr.Filter) (*nost
 					return nil, fmt.Errorf("query: %w", context.Cause(sub.Context))
 				}
 			}
-			if latest == nil || event.CreatedAt > latest.CreatedAt {
-				latest = &event
-			}
+			events = append(events, event)
 		case <-sub.EndOfStoredEvents:
-			return latest, nil
+			return events, nil
 		case reason := <-sub.ClosedReason:
 			return nil, fmt.Errorf("query closed: %s", reason)
 		}

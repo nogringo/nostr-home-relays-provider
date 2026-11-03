@@ -59,7 +59,8 @@ func (s *Site) Register(mux *http.ServeMux) {
 	mux.Handle("GET /admin/{$}", http.RedirectHandler("/admin", http.StatusMovedPermanently))
 	mux.HandleFunc("POST /admin/round", s.requireAdmin(s.round))
 	mux.HandleFunc("POST /admin/candidates", s.requireAdmin(s.addCandidate))
-	mux.HandleFunc("POST /admin/candidates/remove", s.requireAdmin(s.removeCandidate))
+	mux.HandleFunc("POST /admin/candidates/exclude", s.requireAdmin(s.excludeCandidate))
+	mux.HandleFunc("POST /admin/excluded/allow", s.requireAdmin(s.allowRelay))
 	mux.HandleFunc("GET /admin/settings", s.requireAdmin(s.settings))
 	mux.HandleFunc("POST /admin/settings", s.requireAdmin(s.saveSettings))
 	mux.HandleFunc("GET /admin/setup", s.setup)
@@ -113,6 +114,14 @@ func (s *Site) render(w http.ResponseWriter, status int, name string, data any) 
 	header.Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	w.Write(buf.Bytes())
+}
+
+func number(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 func span(d time.Duration) string {

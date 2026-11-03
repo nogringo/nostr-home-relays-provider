@@ -1,10 +1,10 @@
 {{define "relays"}}<div class="table-scroll">
 <table class="relays">
-<thead><tr><th>Relay</th><th>Status</th>{{if .Admin}}<th><span class="visually-hidden">Remove</span></th>{{end}}</tr></thead>
+<thead><tr><th>Relay</th><th>Status</th>{{if .Admin}}<th><span class="visually-hidden">Exclude</span></th>{{end}}</tr></thead>
 <tbody>{{range .Relays}}<tr>
-<td class="url">{{.URL}}</td>
+<td class="url">{{.URL}}{{with .Origin}}<span class="detail">{{.}}</span>{{end}}</td>
 <td class="state"><span class="status {{.Class}}">{{.Status}}</span>{{with .Detail}}<span class="detail">{{.}}</span>{{end}}{{with .Error}}<span class="detail failure">{{.}}</span>{{end}}</td>
-{{if $.Admin}}<td class="actions"><form method="post" action="/admin/candidates/remove"{{if .Listed}} data-confirm="Remove {{.URL}}? It leaves the list at once, which moves the home relays of some users."{{end}}><input type="hidden" name="url" value="{{.URL}}"><button>Remove</button></form></td>{{end}}
+{{if $.Admin}}<td class="actions"><form method="post" action="/admin/candidates/exclude" data-confirm="Exclude {{.URL}}?{{if .Listed}} It leaves the list at once, which moves the home relays of some users.{{end}} Discovery will not bring it back."><input type="hidden" name="url" value="{{.URL}}"><button>Exclude</button></form></td>{{end}}
 </tr>{{end}}</tbody>
 </table>
 </div>

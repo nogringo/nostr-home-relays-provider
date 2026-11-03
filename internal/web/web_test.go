@@ -135,44 +135,60 @@ func TestAdminPagesNeedASession(t *testing.T) {
 	}
 }
 
-func TestAddAndRemoveCandidates(t *testing.T) {
+func TestPinExcludeAndAllowCandidates(t *testing.T) {
 	ts := newSignedInSite(t)
 
 	if status, _ := ts.postForm(t, "/admin/candidates", url.Values{"url": {"WSS://New.example.com/"}}, ""); status != http.StatusSeeOther {
-		t.Fatalf("add: got %d", status)
+		t.Fatalf("pin: got %d", status)
 	}
 	if got := ts.Provider.Status().Settings.Candidates; !slices.Contains(got, "wss://new.example.com") {
 		t.Fatalf("candidates %v", got)
 	}
 	for value, want := range map[string]string{
 		"https://new.example.com": "is not a ws:// or wss:// URL",
-		"wss://new.example.com":   "is already a candidate",
+		"wss://new.example.com":   "is already a pinned candidate",
 	} {
 		if status, body := ts.postForm(t, "/admin/candidates", url.Values{"url": {value}}, ""); status != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("%s: got %d, want %q in the page", value, status, want)
 		}
 	}
-	if status, _ := ts.postForm(t, "/admin/candidates/remove", url.Values{"url": {"wss://new.example.com"}}, "https://evil.example.com"); status != http.StatusForbidden {
+	if status, _ := ts.postForm(t, "/admin/candidates/exclude", url.Values{"url": {"wss://new.example.com"}}, "https://evil.example.com"); status != http.StatusForbidden {
 		t.Errorf("expected a post from another site to be refused, got %d", status)
 	}
 
-	if status, _ := ts.postForm(t, "/admin/candidates/remove", url.Values{"url": {"wss://new.example.com"}}, ""); status != http.StatusSeeOther {
-		t.Fatalf("remove: got %d", status)
+	if status, _ := ts.postForm(t, "/admin/candidates/exclude", url.Values{"url": {"wss://new.example.com"}}, ""); status != http.StatusSeeOther {
+		t.Fatalf("exclude: got %d", status)
 	}
-	if got := ts.Provider.Status().Settings.Candidates; slices.Contains(got, "wss://new.example.com") {
-		t.Fatalf("candidates %v", got)
+	settings := ts.Provider.Status().Settings
+	if slices.Contains(settings.Candidates, "wss://new.example.com") || !slices.Equal(settings.Excluded, []string{"wss://new.example.com"}) {
+		t.Fatalf("settings %+v", settings)
+	}
+	if _, body := ts.get(t, "/admin"); !strings.Contains(body, "Allow again") {
+		t.Error("expected the excluded relay on the overview")
+	}
+
+	if status, _ := ts.postForm(t, "/admin/excluded/allow", url.Values{"url": {"wss://new.example.com"}}, ""); status != http.StatusSeeOther {
+		t.Fatalf("allow: got %d", status)
+	}
+	if got := ts.Provider.Status().Settings.Excluded; len(got) != 0 {
+		t.Fatalf("excluded %v", got)
+	}
+	if status, body := ts.postForm(t, "/admin/excluded/allow", url.Values{"url": {"wss://new.example.com"}}, ""); status != http.StatusBadRequest || !strings.Contains(body, "is not excluded") {
+		t.Errorf("allowing twice: got %d", status)
 	}
 }
 
 func TestSaveSettings(t *testing.T) {
 	ts := newSignedInSite(t)
 
-	form := url.Values{"probe_interval": {"30"}, "join_after": {"1.5"}, "leave_after": {"48"}, "publish_relays": {"wss://a.example.com/\nWSS://B.example.com"}}
+	form := url.Values{"probe_interval": {"30"}, "join_after": {"1.5"}, "leave_after": {"48"}, "min_users": {"25"}, "max_discovered": {"0"},
+		"publish_relays": {"wss://a.example.com/\nWSS://B.example.com"}}
 	if status, body := ts.postForm(t, "/admin/settings", form, ""); status != http.StatusSeeOther {
 		t.Fatalf("got %d %s", status, body)
 	}
 	settings := ts.Provider.Status().Settings
 	if settings.ProbeInterval != 30*time.Minute || settings.JoinAfter != 90*time.Minute || settings.LeaveAfter != 48*time.Hour ||
+		settings.MinUsers != 25 || settings.MaxDiscovered != 0 ||
 		!slices.Equal(settings.PublishRelays, []string{"wss://a.example.com", "wss://b.example.com"}) {
 		t.Fatalf("settings %+v", settings)
 	}
@@ -182,6 +198,8 @@ func TestSaveSettings(t *testing.T) {
 		"join_after":     "0",
 		"leave_after":    "soon",
 		"publish_relays": "relay.example.com",
+		"min_users":      "0",
+		"max_discovered": "-1",
 	} {
 		bad := url.Values{}
 		for key := range form {
@@ -208,8 +226,8 @@ func TestPagesRender(t *testing.T) {
 	}{
 		{"/", []string{"Show home relays", "naddr1", "/list.json", "Listed", "Show the event"}},
 		{"/" + npub, []string{"Home relays", npub, "Distance", ".json"}},
-		{"/admin", []string{"relays listed", "Run a round now", "Remove", "Add a candidate"}},
-		{"/admin/settings", []string{`value="60"`, `value="168"`, `value="72"`, "Save settings", "npub1"}},
+		{"/admin", []string{"relays listed", "Run a round now", "Exclude", "Pin a candidate", "Pinned", "Discovery runs before the next round"}},
+		{"/admin/settings", []string{`value="60"`, `value="168"`, `value="72"`, `value="10"`, `value="100"`, "Save settings", "npub1"}},
 		{"/static/admin.js", []string{"signEvent", "data-confirm"}},
 		{"/robots.txt", []string{"Disallow: /admin"}},
 	} {
@@ -256,6 +274,8 @@ func newTestSite(t *testing.T, fixedAdmin *nostr.PubKey) *testSite {
 			ProbeInterval: time.Hour,
 			JoinAfter:     7 * 24 * time.Hour,
 			LeaveAfter:    3 * 24 * time.Hour,
+			MinUsers:      10,
+			MaxDiscovered: 100,
 		},
 	}, log.New(io.Discard, "", 0))
 	if err != nil {

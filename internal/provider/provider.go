@@ -115,6 +115,11 @@ func (p *Provider) Run(ctx context.Context) error {
 	}
 
 	for {
+		if p.discoveryDue() {
+			if err := p.Discover(ctx); err != nil {
+				return err
+			}
+		}
 		if err := p.Round(ctx); err != nil {
 			return err
 		}
@@ -192,7 +197,7 @@ func (p *Provider) adopt(ctx context.Context) {
 	defer p.mu.Unlock()
 	p.state.List = latest
 	for _, url := range homerelays.Candidates(*latest) {
-		if slices.Contains(p.state.Settings.Candidates, url) {
+		if !slices.Contains(p.state.Settings.Excluded, url) {
 			relay := p.state.relay(url)
 			relay.Listed, relay.ListedAt = true, latest.CreatedAt.Time()
 		}
@@ -204,7 +209,7 @@ func (p *Provider) adopt(ctx context.Context) {
 func (p *Provider) Round(ctx context.Context) error {
 	p.mu.Lock()
 	p.lastRound, p.running, p.runNow = time.Now(), true, false
-	candidates := slices.Clone(p.state.Settings.Candidates)
+	candidates := p.state.candidates()
 	heldAt := make(map[string]nostr.Timestamp, len(candidates))
 	for _, url := range candidates {
 		if relay, ok := p.state.Relays[url]; ok {
@@ -252,8 +257,9 @@ func (p *Provider) Round(ctx context.Context) error {
 	}
 
 	p.mu.Lock()
-	settings := p.state.Settings
-	joined, left := p.state.update(settings.Candidates, outcomes, time.Now(), settings.JoinAfter, settings.LeaveAfter)
+	now := time.Now()
+	joined, left := p.state.update(outcomes, now)
+	forgotten := p.state.forget(now)
 	err = p.commit()
 	var list nostr.Event
 	hasList := p.state.List != nil
@@ -261,7 +267,7 @@ func (p *Provider) Round(ctx context.Context) error {
 		list = *p.state.List
 	}
 	listed := p.state.listed()
-	targets := union(listed, settings.PublishRelays)
+	targets := union(listed, p.state.Settings.PublishRelays)
 	p.mu.Unlock()
 
 	for _, url := range joined {
@@ -269,6 +275,9 @@ func (p *Provider) Round(ctx context.Context) error {
 	}
 	for _, url := range left {
 		p.log.Printf("%s left the list", url)
+	}
+	for _, url := range forgotten {
+		p.log.Printf("%s forgotten: failing for %s", url, ForgetAfter)
 	}
 	if err != nil {
 		return err
@@ -291,42 +300,48 @@ func (p *Provider) Round(ctx context.Context) error {
 	return nil
 }
 
-// AddCandidate adds a relay to the candidates and asks for a round to test it.
+// AddCandidate pins a relay, found by discovery or not, and asks for a round to test it.
 func (p *Provider) AddCandidate(raw string) (string, error) {
 	url, err := homerelays.Normalize(raw)
 	if err != nil {
 		return "", err
 	}
 	p.mu.Lock()
-	if slices.Contains(p.state.Settings.Candidates, url) {
+	settings := p.state.Settings
+	if slices.Contains(settings.Candidates, url) {
 		p.mu.Unlock()
-		return url, fmt.Errorf("%s is already a candidate", url)
+		return url, fmt.Errorf("%s is already a pinned candidate", url)
 	}
-	p.state.Settings.Candidates = append(slices.Clone(p.state.Settings.Candidates), url)
+	settings.Candidates = append(slices.Clone(settings.Candidates), url)
+	settings.Excluded = without(settings.Excluded, url)
+	p.state.Discovered = without(p.state.Discovered, url)
 	err = p.commit()
 	p.mu.Unlock()
 	if err != nil {
 		return url, err
 	}
-	p.log.Printf("%s added to the candidates", url)
+	p.log.Printf("%s pinned", url)
 	p.RunNow()
 	return url, nil
 }
 
-// RemoveCandidate takes a relay out of the candidates, and off the list at once.
-func (p *Provider) RemoveCandidate(url string) error {
+// Exclude takes a relay off the candidates and off the list at once, and keeps discovery from
+// bringing it back.
+func (p *Provider) Exclude(url string) error {
 	p.mu.Lock()
-	candidates := p.state.Settings.Candidates
-	i := slices.Index(candidates, url)
+	candidates := p.state.candidates()
 	switch {
-	case i < 0:
+	case !slices.Contains(candidates, url):
 		p.mu.Unlock()
 		return fmt.Errorf("%s is not a candidate", url)
 	case len(candidates) == 1:
 		p.mu.Unlock()
 		return errors.New("the list needs at least one candidate")
 	}
-	p.state.Settings.Candidates = slices.Delete(slices.Clone(candidates), i, i+1)
+	settings := p.state.Settings
+	settings.Candidates = without(settings.Candidates, url)
+	settings.Excluded = append(slices.Clone(settings.Excluded), url)
+	p.state.Discovered = without(p.state.Discovered, url)
 	listed := p.state.Relays[url] != nil && p.state.Relays[url].Listed
 	delete(p.state.Relays, url)
 	err := p.commit()
@@ -335,7 +350,7 @@ func (p *Provider) RemoveCandidate(url string) error {
 		return err
 	}
 
-	p.log.Printf("%s removed from the candidates", url)
+	p.log.Printf("%s excluded", url)
 	if listed {
 		// The round publishes the list without it.
 		p.RunNow()
@@ -343,11 +358,33 @@ func (p *Provider) RemoveCandidate(url string) error {
 	return nil
 }
 
-// SetSettings changes every setting but the candidates, which AddCandidate and RemoveCandidate manage.
+// Allow lets discovery find an excluded relay again.
+func (p *Provider) Allow(url string) error {
+	p.mu.Lock()
+	settings := p.state.Settings
+	if !slices.Contains(settings.Excluded, url) {
+		p.mu.Unlock()
+		return fmt.Errorf("%s is not excluded", url)
+	}
+	settings.Excluded = without(settings.Excluded, url)
+	err := p.state.save(p.statePath)
+	p.mu.Unlock()
+	if err == nil {
+		p.log.Printf("%s allowed again", url)
+	}
+	return err
+}
+
+// SetSettings changes every setting but the pinned and excluded relays, which have their own
+// methods. A change to discovery runs it again at once.
 func (p *Provider) SetSettings(settings Settings) error {
 	p.mu.Lock()
+	current := p.state.Settings
 	settings = settings.clone()
-	settings.Candidates = p.state.Settings.Candidates
+	settings.Candidates, settings.Excluded = current.Candidates, current.Excluded
+	if settings.MinUsers != current.MinUsers || settings.MaxDiscovered != current.MaxDiscovered {
+		p.state.DiscoveredAt, p.runNow = time.Time{}, true
+	}
 	p.state.Settings = &settings
 	err := p.state.save(p.statePath)
 	p.mu.Unlock()
@@ -383,11 +420,15 @@ type Status struct {
 	Settings Settings
 	// nil until a list is published.
 	List *nostr.Event
-	// The candidates, listed ones first.
-	Relays    []RelayStatus
-	LastRound time.Time
-	NextRound time.Time
-	Running   bool
+	// The candidates, listed ones first, then the most named.
+	Relays       []RelayStatus
+	LastRound    time.Time
+	NextRound    time.Time
+	Running      bool
+	DiscoveredAt time.Time
+	// How many relays may join the list each week, and how many more this week.
+	GrowthPerWeek int
+	JoinsLeft     int
 	// Most probes of the last round failed, so its results were dropped.
 	Ignored bool
 }
@@ -395,6 +436,8 @@ type Status struct {
 type RelayStatus struct {
 	URL string
 	Relay
+	Pinned     bool
+	Discovered bool
 	// When the relay joins, or leaves, the list if its probes keep passing, or failing.
 	JoinsAt  time.Time
 	LeavesAt time.Time
@@ -405,12 +448,13 @@ func (p *Provider) Status() Status {
 	defer p.mu.Unlock()
 
 	status := Status{
-		PubKey:    p.PubKey(),
-		Settings:  p.state.Settings.clone(),
-		LastRound: p.lastRound,
-		NextRound: p.lastRound.Add(p.state.Settings.ProbeInterval),
-		Running:   p.running,
-		Ignored:   p.ignored,
+		PubKey:       p.PubKey(),
+		Settings:     p.state.Settings.clone(),
+		LastRound:    p.lastRound,
+		NextRound:    p.lastRound.Add(p.state.Settings.ProbeInterval),
+		Running:      p.running,
+		DiscoveredAt: p.state.DiscoveredAt,
+		Ignored:      p.ignored,
 	}
 	if p.runNow || p.lastRound.IsZero() {
 		status.NextRound = time.Now()
@@ -419,8 +463,20 @@ func (p *Provider) Status() Status {
 		list := *p.state.List
 		status.List = &list
 	}
-	for _, url := range status.Settings.Candidates {
-		relay := RelayStatus{URL: url}
+	status.GrowthPerWeek = GrowthPerWeek(len(p.state.listed()))
+	joins := 0
+	for _, at := range p.state.Joins {
+		if time.Since(at) < week {
+			joins++
+		}
+	}
+	status.JoinsLeft = max(0, status.GrowthPerWeek-joins)
+	for _, url := range p.state.candidates() {
+		relay := RelayStatus{
+			URL:        url,
+			Pinned:     slices.Contains(status.Settings.Candidates, url),
+			Discovered: slices.Contains(p.state.Discovered, url),
+		}
 		if state, ok := p.state.Relays[url]; ok {
 			relay.Relay = *state
 		}
@@ -440,7 +496,7 @@ func (p *Provider) Status() Status {
 			}
 			return 1
 		}
-		return cmp.Compare(a.URL, b.URL)
+		return cmp.Or(cmp.Compare(b.Users, a.Users), cmp.Compare(a.URL, b.URL))
 	})
 	return status
 }
@@ -529,6 +585,10 @@ func (p *Provider) forEach(ctx context.Context, urls []string, do func(url strin
 			do(url)
 		})
 	}
+}
+
+func without(urls []string, url string) []string {
+	return slices.DeleteFunc(slices.Clone(urls), func(other string) bool { return other == url })
 }
 
 func union(a, b []string) []string {

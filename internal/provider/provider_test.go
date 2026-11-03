@@ -2,7 +2,10 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -139,21 +142,24 @@ func TestAddCandidateNormalizesAndAsksForARound(t *testing.T) {
 	}
 }
 
-func TestRemoveCandidateTakesItOffTheListAtOnce(t *testing.T) {
+func TestExcludeTakesARelayOffTheListAtOnce(t *testing.T) {
 	relays := []*testRelay{newTestRelay(t), newTestRelay(t)}
 	p := testProvider(t, nostr.Generate(), []string{relays[0].url, relays[1].url})
 	if err := p.Round(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := p.RemoveCandidate(relays[0].url); err != nil {
+	if err := p.Exclude(relays[0].url); err != nil {
 		t.Fatal(err)
 	}
 	status := p.Status()
 	if got := homerelays.Candidates(*status.List); !slices.Equal(got, []string{relays[1].url}) {
 		t.Fatalf("list %v", got)
 	}
-	if err := p.RemoveCandidate(relays[1].url); err == nil {
+	if !slices.Equal(status.Settings.Excluded, []string{relays[0].url}) {
+		t.Fatalf("excluded %v", status.Settings.Excluded)
+	}
+	if err := p.Exclude(relays[1].url); err == nil {
 		t.Fatal("expected the last candidate to stay")
 	}
 
@@ -161,13 +167,90 @@ func TestRemoveCandidateTakesItOffTheListAtOnce(t *testing.T) {
 	if err != nil || !slices.Equal(saved.Settings.Candidates, []string{relays[1].url}) || saved.List.ID != status.List.ID {
 		t.Fatalf("state was not saved: %v", err)
 	}
+
+	if _, err := p.AddCandidate(relays[0].url); err != nil {
+		t.Fatal(err)
+	}
+	if status := p.Status(); len(status.Settings.Excluded) != 0 || !slices.Contains(status.Settings.Candidates, relays[0].url) {
+		t.Fatalf("pinning did not lift the exclusion: %+v", status.Settings)
+	}
+}
+
+func TestDiscoverCountsThePubkeysNamingEachRelay(t *testing.T) {
+	seed := newTestRelay(t)
+	p := testProvider(t, nostr.Generate(), []string{seed.url})
+	p.state.Settings.MinUsers, p.state.Settings.MaxDiscovered = 10, 100
+
+	// More lists than a page holds, so that discovery reads several pages, the newest of them naming
+	// too many relays to count.
+	const lists, bulk = listsPerPage + 200, 12
+	for i := range lists {
+		tags := nostr.Tags{{"r", "wss://popular.example.com"}, {"r", "ws://127.0.0.1:1"}}
+		if i < 5 {
+			tags = append(tags, nostr.Tag{"r", "wss://rare.example.com"})
+		}
+		if i >= lists-bulk {
+			for j := range maxListRelays {
+				tags = append(tags, nostr.Tag{"r", fmt.Sprintf("wss://bulk%d.example.com", j)})
+			}
+		}
+		event := nostr.Event{Kind: nostr.KindRelayListMetadata, CreatedAt: nostr.Timestamp(1_700_000_000 + i), Tags: tags}
+		if err := event.Sign(nostr.Generate()); err != nil {
+			t.Fatal(err)
+		}
+		if err := seed.store.SaveEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := p.Discover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	status := p.Status()
+	if !slices.Equal(p.state.Discovered, []string{"wss://popular.example.com"}) {
+		t.Fatalf("discovered %v", p.state.Discovered)
+	}
+	if got := p.state.Relays["wss://popular.example.com"].Users; got != lists-bulk {
+		t.Fatalf("named by %d pubkeys, want %d", got, lists-bulk)
+	}
+	if status.DiscoveredAt.IsZero() || !slices.ContainsFunc(status.Relays, func(r RelayStatus) bool { return r.Discovered && r.URL == "wss://popular.example.com" }) {
+		t.Fatalf("status %+v", status.Relays)
+	}
+
+	if err := p.Exclude("wss://popular.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if p.Discover(context.Background()); len(p.state.Discovered) != 0 {
+		t.Fatalf("rediscovered an excluded relay: %v", p.state.Discovered)
+	}
+	if err := p.Allow("wss://popular.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if p.Discover(context.Background()); !slices.Equal(p.state.Discovered, []string{"wss://popular.example.com"}) {
+		t.Fatalf("discovered %v after allowing it again", p.state.Discovered)
+	}
+}
+
+func TestSettingsAddedLaterStartAtTheirDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"settings":{"candidates":["wss://a.example.com"],"joinAfter":3600000000000},"relays":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Settings.MinUsers != 10 || state.Settings.MaxDiscovered != 100 || state.Settings.JoinAfter != time.Hour ||
+		!slices.Equal(state.Settings.Candidates, []string{"wss://a.example.com"}) {
+		t.Fatalf("settings %+v", state.Settings)
+	}
 }
 
 func TestStatusTellsWhenARelayJoinsOrLeaves(t *testing.T) {
 	p := testProvider(t, nostr.Generate(), relayURLs(10))
 	candidates := p.state.Settings.Candidates
-	p.state.update(candidates, outcomes(candidates[:8]), start, testJoinAfter, testLeaveAfter)
-	p.state.update(candidates, outcomes(candidates[1:9], candidates[0]), start.Add(time.Hour), testJoinAfter, testLeaveAfter)
+	p.state.update(outcomes(candidates[:8]), start)
+	p.state.update(outcomes(candidates[1:9], candidates[0]), start.Add(time.Hour))
 
 	byURL := map[string]RelayStatus{}
 	for _, relay := range p.Status().Relays {

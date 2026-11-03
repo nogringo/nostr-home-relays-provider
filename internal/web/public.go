@@ -24,6 +24,7 @@ type relaysView struct {
 
 type relayRow struct {
 	URL    string
+	Origin string
 	Listed bool
 	Status string
 	// "good" or "bad", to color the status.
@@ -36,13 +37,13 @@ func newRelaysView(status provider.Status, admin bool) relaysView {
 	now := time.Now()
 	view := relaysView{Admin: admin, Rules: rules(status.Settings)}
 	for _, relay := range status.Relays {
-		view.Relays = append(view.Relays, newRelayRow(relay, now))
+		view.Relays = append(view.Relays, newRelayRow(relay, status, now))
 	}
 	return view
 }
 
-func newRelayRow(relay provider.RelayStatus, now time.Time) relayRow {
-	row := relayRow{URL: relay.URL, Listed: relay.Listed}
+func newRelayRow(relay provider.RelayStatus, status provider.Status, now time.Time) relayRow {
+	row := relayRow{URL: relay.URL, Listed: relay.Listed, Origin: origin(relay)}
 	switch {
 	case relay.LastProbe.IsZero() && relay.Listed:
 		row.Status = "Listed, not tested yet"
@@ -56,6 +57,9 @@ func newRelayRow(relay provider.RelayStatus, now time.Time) relayRow {
 	case relay.Listed:
 		row.Status, row.Class, row.Error = "Listed, failing", "bad", relay.LastError
 		row.Detail = fmt.Sprintf("Failing for %s, leaves %s if it keeps failing.", span(now.Sub(relay.Since)), when(relay.LeavesAt, now))
+	case relay.Passing && !relay.JoinsAt.After(now) && status.JoinsLeft == 0:
+		row.Status = "Waiting"
+		row.Detail = fmt.Sprintf("Passing for %s. Joins in turn: the list grows by %s a week.", span(now.Sub(relay.Since)), plural(status.GrowthPerWeek, "relay"))
 	case relay.Passing:
 		row.Status = "Testing"
 		row.Detail = fmt.Sprintf("Passing for %s, joins %s if it keeps passing.", span(now.Sub(relay.Since)), when(relay.JoinsAt, now))
@@ -66,6 +70,27 @@ func newRelayRow(relay provider.RelayStatus, now time.Time) relayRow {
 	return row
 }
 
+func origin(relay provider.RelayStatus) string {
+	var origin string
+	switch {
+	case relay.Pinned:
+		origin = "Pinned"
+	case relay.Discovered:
+		origin = "Discovered"
+	}
+	if relay.Users > 0 {
+		named := "named by " + number(relay.Users) + " users"
+		if relay.Users == 1 {
+			named = "named by 1 user"
+		}
+		if origin == "" {
+			return sentence(named)
+		}
+		origin += ", " + named
+	}
+	return origin
+}
+
 func when(t, now time.Time) string {
 	if !t.After(now) {
 		return "at the next round"
@@ -74,10 +99,19 @@ func when(t, now time.Time) string {
 }
 
 func rules(settings provider.Settings) string {
-	return fmt.Sprintf("%s, the provider publishes its own relay list to each candidate and reads it back, without auth. "+
-		"A relay joins the list once it has passed every probe for %s, or at once while the list has fewer than %d relays. "+
+	discovery := "Candidates are pinned by the admin: discovery is off."
+	if settings.MaxDiscovered > 0 {
+		discovery = fmt.Sprintf("Once a day, the provider reads the newest relay lists (NIP-65) on the listed relays, "+
+			"and makes candidates of the %d relays named by the most pubkeys, at least %d each. "+
+			"A discovered relay that fails every probe for %s is dropped for %s.",
+			settings.MaxDiscovered, settings.MinUsers, span(provider.ForgetAfter), span(provider.RediscoverAfter))
+	}
+	return fmt.Sprintf("%s %s, it publishes its own relay list to each candidate and reads it back, without auth. "+
+		"A relay joins the list once it has passed every probe for %s, in turn: the list grows by an eighth of its size a week at most, "+
+		"so that the home relays of each user change by about one a week. While the list has fewer than %d relays, "+
+		"pinned relays join as soon as they pass, then the most named discovered ones. "+
 		"A listed relay leaves once it has failed every probe for %s.",
-		every(settings.ProbeInterval), span(settings.JoinAfter), homerelays.Count, span(settings.LeaveAfter))
+		discovery, every(settings.ProbeInterval), span(settings.JoinAfter), homerelays.Count, span(settings.LeaveAfter))
 }
 
 // every reads "Every hour" rather than "Every 1 hour".

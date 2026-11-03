@@ -19,6 +19,18 @@
 {{with index .Errors "leave_after"}}<p class="error">{{.}}</p>{{end}}
 </div>
 <div class="field">
+<label for="min-users">Minimum users</label>
+<p class="help" id="min-users-help">How many pubkeys must name a relay in their relay list for discovery to make it a candidate.</p>
+<input id="min-users" name="min_users" value="{{.MinUsers}}" inputmode="numeric" aria-describedby="min-users-help">
+{{with index .Errors "min_users"}}<p class="error">{{.}}</p>{{end}}
+</div>
+<div class="field">
+<label for="max-discovered">Discovered candidates</label>
+<p class="help" id="max-discovered-help">How many of the most named relays discovery makes candidates, besides the pinned ones. 0 turns discovery off. A change runs discovery again at once.</p>
+<input id="max-discovered" name="max_discovered" value="{{.MaxDiscovered}}" inputmode="numeric" aria-describedby="max-discovered-help">
+{{with index .Errors "max_discovered"}}<p class="error">{{.}}</p>{{end}}
+</div>
+<div class="field">
 <label for="publish-relays">Publish relays</label>
 <p class="help" id="publish-relays-help">Relays that get the list besides the listed ones, one per line. They are also the hints of the list's address.</p>
 <textarea id="publish-relays" name="publish_relays" rows="4" placeholder="wss://relay.example.com" autocapitalize="off" spellcheck="false" aria-describedby="publish-relays-help">{{.PublishRelays}}</textarea>

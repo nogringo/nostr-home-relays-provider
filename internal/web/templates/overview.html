@@ -1,22 +1,35 @@
 {{define "content"}}<section class="summary">
 <h1 class="headline">{{.Listed}} relays listed</h1>
-<p class="note">{{.Round}}</p>
+<p class="note">{{.Round}} {{.Discovery}}</p>
 <form method="post" action="/admin/round"><button>Run a round now</button></form>
 </section>
 
 <section>
 <h2>Candidates</h2>
-{{with .RemoveError}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{with .ActionError}}<p class="error" role="alert">{{.}}</p>{{end}}
 {{template "relays" .}}
-<h3>Add a candidate</h3>
+<h3>Pin a candidate</h3>
 <form class="copy" method="post" action="/admin/candidates" novalidate>
 <label class="visually-hidden" for="candidate">Relay URL</label>
 <input id="candidate" name="url" value="{{.Candidate}}" placeholder="wss://relay.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="candidate-help">
-<button>Add</button>
+<button>Pin</button>
 </form>
 {{with .CandidateError}}<p class="error" role="alert">{{.}}</p>{{end}}
-<p class="help" id="candidate-help">It is tested at once. It joins the list right away while the list has fewer than 8 relays, otherwise once it has passed every probe for {{.JoinAfter}}.</p>
+<p class="help" id="candidate-help">A pinned relay stays a candidate whatever discovery finds. It is tested at once, and joins the list right away while the list has fewer than 8 relays, otherwise once it has passed every probe for {{.JoinAfter}}. Pinning a discovered or excluded relay works too.</p>
 </section>
+
+{{with .Excluded}}<section>
+<h2>Excluded</h2>
+<p class="note">Relays taken off the candidates. Discovery does not bring them back.</p>
+<div class="table-scroll">
+<table class="relays">
+<tbody>{{range .}}<tr>
+<td class="url">{{.}}</td>
+<td class="actions"><form method="post" action="/admin/excluded/allow"><input type="hidden" name="url" value="{{.}}"><button>Allow again</button></form></td>
+</tr>{{end}}</tbody>
+</table>
+</div>
+</section>{{end}}
 
 <section>
 <h2>Provider</h2>

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -21,6 +22,13 @@ type State struct {
 	SessionSecret []byte        `json:"sessionSecret,omitempty"`
 
 	Relays map[string]*Relay `json:"relays"`
+	// The candidates found by the last discovery, the most named first.
+	Discovered   []string  `json:"discovered,omitempty"`
+	DiscoveredAt time.Time `json:"discoveredAt,omitzero"`
+	// Discovered relays dropped after failing for too long, kept out of discovery for a while.
+	Forgotten map[string]time.Time `json:"forgotten,omitempty"`
+	// When relays joined a full list in the last week, which GrowthPerWeek limits.
+	Joins []time.Time `json:"joins,omitempty"`
 	// The home-relays list last signed, and the provider's own relay list, which is the probe.
 	List      *nostr.Event `json:"list,omitempty"`
 	RelayList *nostr.Event `json:"relayList,omitempty"`
@@ -36,6 +44,8 @@ type Relay struct {
 	LastError string    `json:"lastError,omitempty"`
 	// created_at of the newest relay list of ours the relay was seen serving.
 	HeldAt nostr.Timestamp `json:"heldAt,omitempty"`
+	// Pubkeys naming the relay in their relay list, at the last discovery.
+	Users int `json:"users,omitempty"`
 }
 
 type outcome struct {
@@ -51,6 +61,17 @@ func loadState(path string) (*State, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Stored settings are read over the defaults, so that a setting added later starts at its default.
+	var stored struct {
+		Settings json.RawMessage `json:"settings"`
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return nil, err
+	}
+	if stored.Settings != nil {
+		defaults := DefaultSettings()
+		state.Settings = &defaults
 	}
 	if err := json.Unmarshal(raw, state); err != nil {
 		return nil, err
@@ -97,16 +118,36 @@ func (s *State) listed() []string {
 	return urls
 }
 
+// candidates returns every relay to probe: the pinned ones, the discovered ones, the most named
+// first, and the listed ones that are neither any more.
+func (s *State) candidates() []string {
+	return union(union(s.Settings.Candidates, s.Discovered), s.listed())
+}
+
+const week = 7 * 24 * time.Hour
+
+// GrowthPerWeek is how many relays may join a list of listed relays in a week: an eighth of it, so
+// that the home relays of each user change by about one a week, and clients keep up.
+func GrowthPerWeek(listed int) int {
+	return max(1, listed/homerelays.Count)
+}
+
+// joinsThisWeek counts the joins of the last week, dropping older ones.
+func (s *State) joinsThisWeek(now time.Time) int {
+	s.Joins = slices.DeleteFunc(s.Joins, func(at time.Time) bool { return now.Sub(at) >= week })
+	return len(s.Joins)
+}
+
 // update records a round of probes and moves relays on and off the list. Every change moves the
-// home relays of some users, so a relay joins after passing every probe for joinAfter and leaves
-// after failing every probe for leaveAfter. A list shorter than homerelays.Count takes any relay
-// that passes at once.
-func (s *State) update(candidates []string, outcomes map[string]outcome, now time.Time, joinAfter, leaveAfter time.Duration) (joined, left []string) {
-	for url, relay := range s.Relays {
+// home relays of some users, so a relay joins after passing every probe for JoinAfter, in turn
+// under GrowthPerWeek, and leaves after failing every probe for LeaveAfter. A list shorter than
+// homerelays.Count takes every pinned relay that passes at once, then the most named discovered
+// ones until it is full.
+func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left []string) {
+	settings := s.Settings
+	candidates := s.candidates()
+	for url := range s.Relays {
 		if !slices.Contains(candidates, url) {
-			if relay.Listed {
-				left = append(left, url)
-			}
 			delete(s.Relays, url)
 		}
 	}
@@ -125,24 +166,101 @@ func (s *State) update(candidates []string, outcomes map[string]outcome, now tim
 		if !passing {
 			relay.LastError = outcome.err.Error()
 		}
-		if relay.Listed && !passing && now.Sub(relay.Since) >= leaveAfter {
+		if relay.Listed && !passing && now.Sub(relay.Since) >= settings.LeaveAfter {
 			relay.Listed, relay.ListedAt = false, time.Time{}
 			left = append(left, url)
 		}
 	}
 
-	short := len(s.listed()) < homerelays.Count
+	listed := len(s.listed())
+	short := listed < homerelays.Count
+	joins := s.joinsThisWeek(now)
 	for _, url := range candidates {
 		if outcome, probed := outcomes[url]; !probed || outcome.err != nil {
 			continue
 		}
-		if relay := s.Relays[url]; !relay.Listed && (short || now.Sub(relay.Since) >= joinAfter) {
-			relay.Listed, relay.ListedAt = true, now
-			joined = append(joined, url)
+		relay := s.Relays[url]
+		if relay.Listed {
+			continue
 		}
+		pinned := slices.Contains(settings.Candidates, url)
+		switch {
+		case (pinned && short) || (!pinned && listed < homerelays.Count):
+		case now.Sub(relay.Since) >= settings.JoinAfter && joins < GrowthPerWeek(listed):
+			s.Joins = append(s.Joins, now)
+			joins++
+		default:
+			continue
+		}
+		relay.Listed, relay.ListedAt = true, now
+		joined = append(joined, url)
+		listed++
 	}
 
 	slices.Sort(joined)
 	slices.Sort(left)
 	return joined, left
+}
+
+// discover makes candidates of the MaxDiscovered relays named by the most pubkeys, at least
+// MinUsers each. users counts the pubkeys naming each relay.
+func (s *State) discover(users map[string]int, now time.Time) (added, dropped []string) {
+	for url, at := range s.Forgotten {
+		if now.Sub(at) >= RediscoverAfter {
+			delete(s.Forgotten, url)
+		}
+	}
+
+	var found []string
+	for url, n := range users {
+		_, forgotten := s.Forgotten[url]
+		if n >= s.Settings.MinUsers && !forgotten && publicRelay(url) &&
+			!slices.Contains(s.Settings.Candidates, url) && !slices.Contains(s.Settings.Excluded, url) {
+			found = append(found, url)
+		}
+	}
+	slices.SortFunc(found, func(a, b string) int { return cmp.Or(cmp.Compare(users[b], users[a]), cmp.Compare(a, b)) })
+	found = found[:min(len(found), s.Settings.MaxDiscovered)]
+
+	for _, url := range found {
+		if !slices.Contains(s.Discovered, url) {
+			added = append(added, url)
+		}
+	}
+	for _, url := range s.Discovered {
+		if !slices.Contains(found, url) {
+			dropped = append(dropped, url)
+			if relay := s.Relays[url]; relay != nil && !relay.Listed {
+				delete(s.Relays, url)
+			}
+		}
+	}
+	s.Discovered, s.DiscoveredAt = found, now
+	for _, url := range s.candidates() {
+		s.relay(url).Users = users[url]
+	}
+
+	slices.Sort(added)
+	slices.Sort(dropped)
+	return added, dropped
+}
+
+// forget drops the discovered relays that failed every probe for ForgetAfter, and keeps them out
+// of discovery for RediscoverAfter, so that dead relays do not hold the places of live ones.
+func (s *State) forget(now time.Time) (forgotten []string) {
+	for _, url := range s.Discovered {
+		relay, ok := s.Relays[url]
+		if ok && !relay.Listed && !relay.Passing && !relay.LastProbe.IsZero() && now.Sub(relay.Since) >= ForgetAfter {
+			forgotten = append(forgotten, url)
+		}
+	}
+	if len(forgotten) > 0 && s.Forgotten == nil {
+		s.Forgotten = map[string]time.Time{}
+	}
+	for _, url := range forgotten {
+		s.Discovered = without(s.Discovered, url)
+		delete(s.Relays, url)
+		s.Forgotten[url] = now
+	}
+	return forgotten
 }

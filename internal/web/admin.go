@@ -18,12 +18,14 @@ type overviewData struct {
 	relaysView
 	Listed         int
 	Round          string
+	Discovery      string
+	Excluded       []string
 	Npub           string
 	Naddr          string
 	JoinAfter      string
 	Candidate      string
 	CandidateError string
-	RemoveError    string
+	ActionError    string
 }
 
 func (s *Site) overview(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +52,21 @@ func (s *Site) renderOverview(w http.ResponseWriter, status int, data overviewDa
 	if state.Ignored && !state.Running {
 		data.Round += " The last round was ignored: most probes failed, so the provider itself is likely offline."
 	}
+	discovered := 0
+	for _, relay := range state.Relays {
+		if relay.Discovered {
+			discovered++
+		}
+	}
+	switch {
+	case state.Settings.MaxDiscovered == 0:
+		data.Discovery = "Discovery is off."
+	case state.DiscoveredAt.IsZero():
+		data.Discovery = "Discovery runs before the next round."
+	default:
+		data.Discovery = "Last discovery " + ago(state.DiscoveredAt) + ", " + plural(discovered, "candidate") + " found. It runs once a day."
+	}
+	data.Excluded = state.Settings.Excluded
 	s.render(w, status, "overview", data)
 }
 
@@ -67,9 +84,17 @@ func (s *Site) addCandidate(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
-func (s *Site) removeCandidate(w http.ResponseWriter, r *http.Request) {
-	if err := s.Provider.RemoveCandidate(r.PostFormValue("url")); err != nil {
-		s.renderOverview(w, http.StatusBadRequest, overviewData{RemoveError: sentence(err.Error())})
+func (s *Site) excludeCandidate(w http.ResponseWriter, r *http.Request) {
+	if err := s.Provider.Exclude(r.PostFormValue("url")); err != nil {
+		s.renderOverview(w, http.StatusBadRequest, overviewData{ActionError: sentence(err.Error())})
+		return
+	}
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (s *Site) allowRelay(w http.ResponseWriter, r *http.Request) {
+	if err := s.Provider.Allow(r.PostFormValue("url")); err != nil {
+		s.renderOverview(w, http.StatusBadRequest, overviewData{ActionError: sentence(err.Error())})
 		return
 	}
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
@@ -80,6 +105,8 @@ type settingsData struct {
 	ProbeInterval string
 	JoinAfter     string
 	LeaveAfter    string
+	MinUsers      string
+	MaxDiscovered string
 	PublishRelays string
 	Errors        map[string]string
 	Admin         string
@@ -92,6 +119,8 @@ func (s *Site) settings(w http.ResponseWriter, r *http.Request) {
 		ProbeInterval: amount(settings.ProbeInterval, time.Minute),
 		JoinAfter:     amount(settings.JoinAfter, time.Hour),
 		LeaveAfter:    amount(settings.LeaveAfter, time.Hour),
+		MinUsers:      strconv.Itoa(settings.MinUsers),
+		MaxDiscovered: strconv.Itoa(settings.MaxDiscovered),
 		PublishRelays: strings.Join(settings.PublishRelays, "\n"),
 	})
 }
@@ -101,6 +130,8 @@ func (s *Site) saveSettings(w http.ResponseWriter, r *http.Request) {
 		ProbeInterval: strings.TrimSpace(r.PostFormValue("probe_interval")),
 		JoinAfter:     strings.TrimSpace(r.PostFormValue("join_after")),
 		LeaveAfter:    strings.TrimSpace(r.PostFormValue("leave_after")),
+		MinUsers:      strings.TrimSpace(r.PostFormValue("min_users")),
+		MaxDiscovered: strings.TrimSpace(r.PostFormValue("max_discovered")),
 		PublishRelays: strings.TrimSpace(r.PostFormValue("publish_relays")),
 		Errors:        map[string]string{},
 	}
@@ -117,6 +148,12 @@ func (s *Site) saveSettings(w http.ResponseWriter, r *http.Request) {
 		form.Errors["leave_after"] = "Enter a number of hours above 0."
 	}
 	var err error
+	if settings.MinUsers, err = strconv.Atoi(form.MinUsers); err != nil || settings.MinUsers < 1 {
+		form.Errors["min_users"] = "Enter a whole number of users, 1 or more."
+	}
+	if settings.MaxDiscovered, err = strconv.Atoi(form.MaxDiscovered); err != nil || settings.MaxDiscovered < 0 {
+		form.Errors["max_discovered"] = "Enter a whole number of relays, or 0 to turn discovery off."
+	}
 	if settings.PublishRelays, err = provider.ParseRelays(form.PublishRelays); err != nil {
 		form.Errors["publish_relays"] = "Enter one wss:// URL per line: " + sentence(err.Error())
 	}

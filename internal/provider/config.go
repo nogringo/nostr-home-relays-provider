@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -45,11 +46,18 @@ var defaultCandidates = []string{
 
 // Settings are kept in the state and changed by the admin.
 type Settings struct {
-	Candidates    []string      `json:"candidates"`
+	// Pinned candidates: discovery never drops them.
+	Candidates []string `json:"candidates"`
+	// Relays the admin took off the candidates, that discovery must not bring back.
+	Excluded      []string      `json:"excluded,omitempty"`
 	PublishRelays []string      `json:"publishRelays"`
 	ProbeInterval time.Duration `json:"probeInterval"`
 	JoinAfter     time.Duration `json:"joinAfter"`
 	LeaveAfter    time.Duration `json:"leaveAfter"`
+	// Discovery makes candidates of the MaxDiscovered relays named by the most pubkeys, at least
+	// MinUsers each. 0 turns it off.
+	MinUsers      int `json:"minUsers"`
+	MaxDiscovered int `json:"maxDiscovered"`
 }
 
 func DefaultSettings() Settings {
@@ -58,11 +66,14 @@ func DefaultSettings() Settings {
 		ProbeInterval: time.Hour,
 		JoinAfter:     7 * 24 * time.Hour,
 		LeaveAfter:    3 * 24 * time.Hour,
+		MinUsers:      10,
+		MaxDiscovered: 100,
 	}
 }
 
 func (s Settings) clone() Settings {
 	s.Candidates = slices.Clone(s.Candidates)
+	s.Excluded = slices.Clone(s.Excluded)
 	s.PublishRelays = slices.Clone(s.PublishRelays)
 	return s
 }
@@ -146,6 +157,21 @@ func LoadConfig() (Config, error) {
 			return Config{}, fmt.Errorf("%s must be a positive duration such as 90m or 168h", name)
 		}
 		*target = duration
+		cfg.SettingsFromEnv = append(cfg.SettingsFromEnv, name)
+	}
+	for name, target := range map[string]*int{
+		"PROVIDER_MIN_USERS":      &cfg.Settings.MinUsers,
+		"PROVIDER_MAX_DISCOVERED": &cfg.Settings.MaxDiscovered,
+	} {
+		raw := os.Getenv(name)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || (n == 0 && name == "PROVIDER_MIN_USERS") {
+			return Config{}, fmt.Errorf("%s must be a whole number, at least 1 for PROVIDER_MIN_USERS and 0 for PROVIDER_MAX_DISCOVERED", name)
+		}
+		*target = n
 		cfg.SettingsFromEnv = append(cfg.SettingsFromEnv, name)
 	}
 	if cfg.Settings.ProbeInterval < MinProbeInterval {

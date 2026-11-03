@@ -1,16 +1,25 @@
-{{define "relays"}}<nav class="filters" aria-label="Relays shown">{{range .Groups}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
+{{define "relays"}}<div class="relays-bar">
+<nav class="filters" aria-label="Relays shown">{{range .Groups}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
+<form class="find" method="get" action="{{.Path}}#relays" role="search">
+<label class="visually-hidden" for="search">Search relays by URL</label>
+<input id="search" type="search" name="search" value="{{.Search}}" placeholder="Search relays" autocomplete="off" autocapitalize="off" spellcheck="false">
+<button>Search</button>
+{{if .Search}}<a href="{{.Path}}#relays">Clear</a>{{end}}
+</form>
+</div>
 {{if .Relays}}<div class="table-scroll">
 <table class="relays">
 <thead><tr><th>Relay</th><th>Status</th>{{if .Admin}}<th><span class="visually-hidden">Exclude</span></th>{{end}}</tr></thead>
 <tbody>{{range .Relays}}<tr>
 <td class="url">{{.URL}}{{with .Origin}}<span class="detail">{{.}}</span>{{end}}</td>
 <td class="state"><span class="status {{.Class}}">{{.Status}}</span>{{with .Detail}}<span class="detail">{{.}}</span>{{end}}{{with .Error}}<span class="detail failure">{{.}}</span>{{end}}</td>
-{{if $.Admin}}<td class="actions"><form method="post" action="/admin/candidates/exclude" data-confirm="Exclude {{.URL}}?{{if .Listed}} It leaves the list at once, which moves the home relays of some users.{{end}} Discovery will not bring it back."><input type="hidden" name="url" value="{{.URL}}"><input type="hidden" name="relays" value="{{$.Group}}"><input type="hidden" name="page" value="{{$.Page}}"><button>Exclude</button></form></td>{{end}}
+{{if $.Admin}}<td class="actions"><form method="post" action="/admin/candidates/exclude" data-confirm="Exclude {{.URL}}?{{if .Listed}} It leaves the list at once, which moves the home relays of some users.{{end}} Discovery will not bring it back."><input type="hidden" name="url" value="{{.URL}}"><input type="hidden" name="relays" value="{{$.Group}}"><input type="hidden" name="search" value="{{$.Search}}"><input type="hidden" name="page" value="{{$.Page}}"><button>Exclude</button></form></td>{{end}}
 </tr>{{end}}</tbody>
 </table>
 </div>
 {{if .Pages}}<nav class="pages" aria-label="Pages of relays">{{with .Previous}}<a href="{{.}}" rel="prev" aria-label="Previous page">← <span class="label">Previous</span></a>{{end}}{{range .Pages}}{{if not .Number}}<span>...</span>{{else}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Number}}</a>{{end}}{{end}}{{with .Next}}<a href="{{.}}" rel="next" aria-label="Next page"><span class="label">Next</span> →</a>{{end}}<span class="range">{{.Shown}}</span></nav>
-{{end}}{{else}}<p class="note">None right now.</p>
+{{end}}{{else if .Search}}<p class="note">No relay {{if ne .Group "all"}}in this group {{end}}matches <span class="url">{{.Search}}</span>.</p>
+{{else}}<p class="note">None right now.</p>
 {{end}}<details>
 <summary>How relays are chosen</summary>
 <ul class="rules">{{range .Rules}}<li>{{.}}</li>{{end}}</ul>

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,8 +22,9 @@ import (
 type relaysView struct {
 	Relays []relayRow
 	Groups []relayGroup
-	// The group and page shown, picked with ?relays= and ?page=.
+	// The group, search and page shown, picked with ?relays=, ?search= and ?page=.
 	Group    string
+	Search   string
 	Page     int
 	Pages    []relayPage
 	Previous string
@@ -65,29 +67,36 @@ type relayRow struct {
 	group  string
 }
 
-// newRelaysView shows a page of one group of relays, the listed ones unless another is asked for.
-func newRelaysView(status provider.Status, admin bool, group string, page int) relaysView {
+// newRelaysView shows a page of one group of the relays whose URL contains the search.
+// It opens on the listed relays, or on all of them when searching.
+func newRelaysView(status provider.Status, admin bool, group, search string, page int) relaysView {
 	now := time.Now()
-	view := relaysView{Admin: admin, Path: "/", Rules: rules(status.Settings)}
+	view := relaysView{Admin: admin, Path: "/", Search: strings.TrimSpace(search), Rules: rules(status.Settings)}
 	if admin {
 		view.Path = "/admin"
 	}
-	counts := map[string]int{"all": len(status.Relays)}
+	// Relay URLs are kept normalized, without a trailing slash.
+	query := strings.TrimRight(strings.ToLower(view.Search), "/")
+	counts := map[string]int{}
 	var rows []relayRow
 	for _, relay := range status.Relays {
+		if !strings.Contains(strings.ToLower(relay.URL), query) {
+			continue
+		}
 		row := newRelayRow(relay, status, now)
 		counts[row.group]++
 		rows = append(rows, row)
 	}
+	counts["all"] = len(rows)
 	if !isRelayGroup(group) {
 		group = "all"
-		if counts["listed"] > 0 {
+		if counts["listed"] > 0 && query == "" {
 			group = "listed"
 		}
 	}
 	view.Group = group
 	for _, g := range relayGroups {
-		g.Count, g.Href, g.Current = counts[g.Value], relaysLink(view.Path, g.Value, 1), g.Value == group
+		g.Count, g.Href, g.Current = counts[g.Value], relaysLink(view.Path, g.Value, view.Search, 1), g.Value == group
 		view.Groups = append(view.Groups, g)
 	}
 	var shown []relayRow
@@ -103,13 +112,13 @@ func newRelaysView(status provider.Status, admin bool, group string, page int) r
 	if last > 1 {
 		view.Shown = fmt.Sprintf("%s to %s of %s", number(start+1), number(end), number(len(shown)))
 		for _, n := range pageNumbers(view.Page, last) {
-			view.Pages = append(view.Pages, relayPage{Number: n, Href: relaysLink(view.Path, group, n), Current: n == view.Page})
+			view.Pages = append(view.Pages, relayPage{Number: n, Href: relaysLink(view.Path, group, view.Search, n), Current: n == view.Page})
 		}
 		if view.Page > 1 {
-			view.Previous = relaysLink(view.Path, group, view.Page-1)
+			view.Previous = relaysLink(view.Path, group, view.Search, view.Page-1)
 		}
 		if view.Page < last {
-			view.Next = relaysLink(view.Path, group, view.Page+1)
+			view.Next = relaysLink(view.Path, group, view.Search, view.Page+1)
 		}
 	}
 	return view
@@ -119,8 +128,11 @@ func isRelayGroup(value string) bool {
 	return slices.ContainsFunc(relayGroups, func(g relayGroup) bool { return g.Value == value })
 }
 
-func relaysLink(path, group string, page int) string {
+func relaysLink(path, group, search string, page int) string {
 	link := path + "?relays=" + group
+	if search != "" {
+		link += "&search=" + url.QueryEscape(search)
+	}
 	if page > 1 {
 		link += "&page=" + strconv.Itoa(page)
 	}
@@ -287,7 +299,7 @@ func (s *Site) renderHome(w http.ResponseWriter, r *http.Request, status int, qu
 	page, _ := strconv.Atoi(r.FormValue("page"))
 	data := homeData{
 		page:       s.publicPage("Home relays"),
-		relaysView: newRelaysView(state, false, r.FormValue("relays"), page),
+		relaysView: newRelaysView(state, false, r.FormValue("relays"), r.FormValue("search"), page),
 		Query:      query,
 		Error:      message,
 		Count:      homerelays.Count,

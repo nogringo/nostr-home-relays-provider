@@ -50,7 +50,7 @@ func TestRelaysViewShowsOneGroup(t *testing.T) {
 		"all":     {listed.URL, tested.URL, failing.URL},
 	} {
 		var got []string
-		for _, row := range newRelaysView(status, false, group, 0).Relays {
+		for _, row := range newRelaysView(status, false, group, "", 0).Relays {
 			got = append(got, row.URL)
 		}
 		if !slices.Equal(got, want) {
@@ -58,7 +58,7 @@ func TestRelaysViewShowsOneGroup(t *testing.T) {
 		}
 	}
 
-	view := newRelaysView(status, true, "failing", 1)
+	view := newRelaysView(status, true, "failing", "", 1)
 	if view.Group != "failing" || view.Path != "/admin" {
 		t.Fatalf("view %+v", view)
 	}
@@ -67,8 +67,33 @@ func TestRelaysViewShowsOneGroup(t *testing.T) {
 			t.Errorf("group %+v", group)
 		}
 	}
-	if view := newRelaysView(provider.Status{Relays: []provider.RelayStatus{failing}}, false, "", 0); view.Group != "all" || len(view.Relays) != 1 || view.Pages != nil {
+	if view := newRelaysView(provider.Status{Relays: []provider.RelayStatus{failing}}, false, "", "", 0); view.Group != "all" || len(view.Relays) != 1 || view.Pages != nil {
 		t.Errorf("with no listed relay: shows %q, %d relays, pages %v", view.Group, len(view.Relays), view.Pages)
+	}
+}
+
+func TestRelaysViewSearchesTheURLs(t *testing.T) {
+	now := time.Now()
+	listed := provider.RelayStatus{URL: "wss://listed.example.com"}
+	listed.Listed, listed.Passing, listed.LastProbe = true, true, now
+	tested := provider.RelayStatus{URL: "wss://tested.example.com/nostr"}
+	tested.Passing, tested.LastProbe = true, now
+	status := provider.Status{Relays: []provider.RelayStatus{listed, tested}}
+
+	view := newRelaysView(status, false, "", " Tested.Example.com/NOSTR/ ", 0)
+	if view.Group != "all" || len(view.Relays) != 1 || view.Relays[0].URL != tested.URL || view.Search != "Tested.Example.com/NOSTR/" {
+		t.Fatalf("view %+v", view)
+	}
+	for _, group := range view.Groups {
+		if group.Count != map[string]int{"testing": 1, "all": 1}[group.Value] {
+			t.Errorf("group %+v", group)
+		}
+	}
+	if href := view.Groups[1].Href; href != "/?relays=testing&search=Tested.Example.com%2FNOSTR%2F#relays" {
+		t.Errorf("link %q", href)
+	}
+	if view := newRelaysView(status, false, "listed", "tested", 0); view.Group != "listed" || len(view.Relays) != 0 {
+		t.Errorf("listed: shows %q, %d relays", view.Group, len(view.Relays))
 	}
 }
 
@@ -80,14 +105,14 @@ func TestRelaysViewShowsOnePage(t *testing.T) {
 		status.Relays = append(status.Relays, relay)
 	}
 
-	view := newRelaysView(status, false, "listed", 2)
+	view := newRelaysView(status, false, "listed", "", 2)
 	if view.Page != 2 || len(view.Relays) != relaysPerPage || view.Relays[0].URL != "wss://50.example.com" || view.Shown != "51 to 100 of 120" {
 		t.Fatalf("page %d, %d relays from %s, shown %q", view.Page, len(view.Relays), view.Relays[0].URL, view.Shown)
 	}
 	if view.Previous != "/?relays=listed#relays" || view.Next != "/?relays=listed&page=3#relays" {
 		t.Errorf("previous %q, next %q", view.Previous, view.Next)
 	}
-	if last := newRelaysView(status, false, "listed", 99); last.Page != 3 || len(last.Relays) != 20 || last.Next != "" {
+	if last := newRelaysView(status, false, "listed", "", 99); last.Page != 3 || len(last.Relays) != 20 || last.Next != "" {
 		t.Errorf("past the end: page %d, %d relays, next %q", last.Page, len(last.Relays), last.Next)
 	}
 
@@ -173,6 +198,10 @@ func TestHomeSearchRedirectsToThePubkey(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/"+npub {
 		t.Fatalf("got %d to %q", response.StatusCode, response.Header.Get("Location"))
+	}
+
+	if status, body := ts.get(t, "/?search=nowhere.example"); status != http.StatusOK || !strings.Contains(body, `value="nowhere.example"`) || !strings.Contains(body, "No relay matches") {
+		t.Fatalf("relay search: got %d", status)
 	}
 
 	response = ts.send(t, http.MethodGet, "/?q=nothing", "", nil, "", nil)

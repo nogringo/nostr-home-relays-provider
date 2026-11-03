@@ -40,7 +40,7 @@ func (s *Site) renderOverview(w http.ResponseWriter, r *http.Request, status int
 	state := s.Provider.Status()
 	data.page = s.page("Relays", "overview")
 	page, _ := strconv.Atoi(r.FormValue("page"))
-	data.relaysView = newRelaysView(state, true, r.FormValue("relays"), page)
+	data.relaysView = newRelaysView(state, true, r.FormValue("relays"), r.FormValue("search"), page)
 	data.Npub, data.Naddr = nip19.EncodeNpub(state.PubKey), s.Provider.Naddr()
 	data.JoinAfter = span(state.Settings.JoinAfter)
 	data.StartingUp = state.StartUpEnds.After(time.Now())
@@ -110,7 +110,7 @@ func (s *Site) excludeCandidate(w http.ResponseWriter, r *http.Request) {
 	target := "/admin"
 	if group := r.PostFormValue("relays"); isRelayGroup(group) {
 		page, _ := strconv.Atoi(r.PostFormValue("page"))
-		target = relaysLink(target, group, page)
+		target = relaysLink(target, group, r.PostFormValue("search"), page)
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

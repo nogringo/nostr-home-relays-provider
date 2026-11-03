@@ -72,6 +72,7 @@ func (s *Site) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /list.json", s.listJSON)
 	mux.HandleFunc("GET /{pubkey}", s.homeRelays)
 	mux.HandleFunc("GET /robots.txt", robots)
+	mux.HandleFunc("GET /healthz", s.health)
 	static, _ := fs.Sub(files, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 }
@@ -164,4 +165,16 @@ func ago(t time.Time) string {
 func robots(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	io.WriteString(w, "User-agent: *\nDisallow: /admin\nDisallow: /npub1\n")
+}
+
+// health answers 503 when the provider stopped running rounds, for Docker and uptime monitors.
+func (s *Site) health(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.Provider.Health(); err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, err.Error()+"\n")
+		return
+	}
+	io.WriteString(w, "ok\n")
 }

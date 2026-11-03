@@ -54,7 +54,11 @@ or, from source:
 go run ./cmd/provider
 ```
 
-On start, the provider logs its npub and the naddr of the list, and serves its pages on port 3335.
+The compose file runs the latest 0.1 release, and keeps the last 30 MB of logs.
+
+On start, the provider logs its npub and the naddr of the list, and serves its pages on port 3335. Then it logs when a relay fails, once for each new reason, and when it passes again, joins or leaves the list.
+
+`/healthz` answers `ok`, or 503 once the next round is late by more than the probe interval, and at least an hour: the provider is stuck. The image checks it every minute, and an uptime monitor can watch it too.
 
 ## Without Nostr
 

@@ -28,6 +28,7 @@ type Provider struct {
 	key       nostr.SecretKey
 	statePath string
 	log       *log.Logger
+	started   time.Time
 	// Set when New generated the key.
 	GeneratedKey bool
 
@@ -44,7 +45,7 @@ type Provider struct {
 }
 
 func New(cfg Config, logger *log.Logger) (*Provider, error) {
-	p := &Provider{statePath: filepath.Join(cfg.DataPath, "state.json"), log: logger, poke: make(chan struct{}, 1)}
+	p := &Provider{statePath: filepath.Join(cfg.DataPath, "state.json"), log: logger, started: time.Now(), poke: make(chan struct{}, 1)}
 
 	if cfg.SecretKey != nil {
 		p.key = *cfg.SecretKey
@@ -170,6 +171,19 @@ func (p *Provider) wake() {
 	}
 }
 
+// Health fails when the next round is late by more than the probe interval, and at least an hour:
+// a round of many probes outlasts a short interval.
+func (p *Provider) Health() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	interval := p.state.Settings.ProbeInterval
+	since := time.Since(cmp.Or(p.lastRound, p.started))
+	if since > interval+max(interval, time.Hour) {
+		return fmt.Errorf("no round started for %s", since.Round(time.Second))
+	}
+	return nil
+}
+
 // adopt takes over the list this key already published, so that a lost state file or a move to
 // another machine does not reshuffle it.
 func (p *Provider) adopt(ctx context.Context) {
@@ -215,10 +229,11 @@ func (p *Provider) Round(ctx context.Context) error {
 	p.lastRound, p.running, p.runNow = time.Now(), true, false
 	candidates := p.state.candidates()
 	heldAt := make(map[string]nostr.Timestamp, len(candidates))
+	lastError := map[string]string{}
 	passed := map[string]bool{}
 	for _, url := range candidates {
 		if relay, ok := p.state.Relays[url]; ok {
-			heldAt[url] = relay.HeldAt
+			heldAt[url], lastError[url] = relay.HeldAt, relay.LastError
 			if relay.Passing && relay.OutageSince.IsZero() && !relay.LastProbe.IsZero() {
 				passed[url] = true
 			}
@@ -247,13 +262,21 @@ func (p *Provider) Round(ctx context.Context) error {
 		return nil
 	}
 
+	// A relay that keeps failing for the same reason is logged once: the admin page shows its last error.
 	failed, fell := 0, 0
 	for _, url := range candidates {
-		if err := outcomes[url].err; err != nil {
-			failed++
-			if passed[url] {
-				fell++
+		err := outcomes[url].err
+		if err == nil {
+			if lastError[url] != "" {
+				p.log.Printf("%s passes again", url)
 			}
+			continue
+		}
+		failed++
+		if passed[url] {
+			fell++
+		}
+		if err.Error() != lastError[url] {
 			p.log.Printf("%s failed: %v", url, err)
 		}
 	}

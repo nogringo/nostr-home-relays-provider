@@ -28,4 +28,7 @@ USER provider
 
 VOLUME ["/app/data"]
 
+# Assumes the default PROVIDER_ADDR.
+HEALTHCHECK --interval=1m --timeout=10s CMD wget -q -O /dev/null http://127.0.0.1:3335/healthz || exit 1
+
 ENTRYPOINT ["/app/provider"]

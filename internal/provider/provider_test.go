@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,6 +128,69 @@ func TestRoundIsNotIgnoredForRelaysThatKeepFailing(t *testing.T) {
 	}
 	if !p.state.Relays[candidates[1]].Refusing {
 		t.Fatal("a relay refusing by policy is not marked as refusing")
+	}
+}
+
+func TestRoundLogsAFailureOnceForEachReason(t *testing.T) {
+	open, paid := newTestRelay(t), newTestRelay(t)
+	var reason atomic.Value
+	reason.Store("restricted: members only")
+	paid.relay.OnEvent = func(context.Context, nostr.Event) (bool, string) {
+		reason := reason.Load().(string)
+		return reason != "", reason
+	}
+	p := testProvider(t, nostr.Generate(), []string{open.url, paid.url})
+	var logs strings.Builder
+	p.log = log.New(&logs, "", 0)
+	round := func() {
+		t.Helper()
+		if err := p.Round(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	round()
+	round()
+	if n := strings.Count(logs.String(), paid.url+" failed"); n != 1 {
+		t.Fatalf("the same failure logged %d times:\n%s", n, logs.String())
+	}
+	reason.Store("blocked: go away")
+	round()
+	if n := strings.Count(logs.String(), paid.url+" failed"); n != 2 {
+		t.Fatalf("a new reason logged %d failures in all:\n%s", n, logs.String())
+	}
+	reason.Store("")
+	round()
+	if !strings.Contains(logs.String(), paid.url+" passes again") {
+		t.Fatalf("the recovery is not logged:\n%s", logs.String())
+	}
+}
+
+func TestHealthFailsWhenARoundIsLate(t *testing.T) {
+	p := testProvider(t, nostr.Generate(), []string{"wss://relay.example.com"})
+	if err := p.Health(); err != nil {
+		t.Fatalf("before the first round: %v", err)
+	}
+	for _, test := range []struct {
+		interval, since time.Duration
+		healthy         bool
+	}{
+		{time.Hour, 90 * time.Minute, true},
+		{time.Hour, 3 * time.Hour, false},
+		{time.Minute, 50 * time.Minute, true},
+		{time.Minute, 2 * time.Hour, false},
+		{24 * time.Hour, 47 * time.Hour, true},
+		{24 * time.Hour, 49 * time.Hour, false},
+	} {
+		p.state.Settings.ProbeInterval, p.lastRound = test.interval, time.Now().Add(-test.since)
+		if err := p.Health(); (err == nil) != test.healthy {
+			t.Errorf("interval %s, last round %s ago: %v", test.interval, test.since, err)
+		}
+	}
+
+	p.state.Settings.ProbeInterval, p.lastRound, p.started = time.Hour, time.Time{}, time.Now().Add(-3*time.Hour)
+	if p.Health() == nil {
+		t.Error("no round in the 3 hours since the start, and healthy")
 	}
 }
 

@@ -256,6 +256,7 @@ func TestPagesRender(t *testing.T) {
 		{"/admin/settings", []string{`value="60"`, `value="168"`, `value="72"`, `value="1"`, `value="100"`, "Monitor relays", "Save settings", "npub1"}},
 		{"/static/admin.js", []string{"signEvent", "data-confirm"}},
 		{"/robots.txt", []string{"Disallow: /admin"}},
+		{"/healthz", []string{"ok"}},
 	} {
 		status, body := ts.get(t, test.path)
 		if status != http.StatusOK {

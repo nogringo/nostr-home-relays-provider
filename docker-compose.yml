@@ -1,6 +1,6 @@
 services:
   home-relays-provider:
-    image: ghcr.io/nogringo/nostr-home-relays-provider:main
+    image: ghcr.io/nogringo/nostr-home-relays-provider:0.1
     container_name: nostr-home-relays-provider
     ports:
       - "${PORT:-3335}:3335"
@@ -10,6 +10,11 @@ services:
       - path: .env
         required: false
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
 
 volumes:
   data:

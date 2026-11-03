@@ -12,7 +12,7 @@ The candidates are the pinned relays (the 16 of the spec's example by default) a
 
 Once a day, discovery reads the newest relay lists (NIP-65) on up to 10 listed relays, drawn at random, 2,000 lists from each. It counts the pubkeys naming each relay, leaving out the lists that name more than 20 relays (NIP-65 asks for a few, and the few hundred accounts that write everywhere would otherwise choose half the candidates), and makes candidates of the 100 most named public `wss://` relays named by at least 10 pubkeys. A relay named by many people is a real relay in service, where clients already write. No NIP-66 monitor is needed: the probe decides anyway.
 
-- A discovered relay that fails every probe for 7 days is dropped, and not discovered again for 30 days, so that dead relays do not hold the places of live ones.
+- A discovered relay that fails every probe for 7 days is dropped, and not discovered again for 30 days, so that dead relays do not hold the places of live ones. A relay that refuses every probe for a day is dropped the same way: it asks for payment, auth or proof of work, blocks the provider (the NIP-01 prefixes `auth-required`, `blocked`, `invalid`, `mute`, `pow` and `restricted`), or its domain does not exist.
 - A discovered relay that falls out of the 100 is dropped, unless it is listed: a listed relay stays as long as it passes its probes.
 - A pinned relay is never dropped by discovery.
 - An excluded relay leaves the list at once and is never discovered again, until the admin allows it again.
@@ -28,7 +28,7 @@ Each change to the list moves the home relays of some users, so the list changes
 - A relay listed before it passed every probe for 7 days is on trial: it leaves at its first failure, until it has. Ending the start-up early keeps that bar for every relay on the list.
 - Any other listed relay leaves after failing every probe for 3 days.
 - While the list has fewer than 8 relays, the pinned relays join as soon as they pass, then the most named discovered ones until it has 8.
-- A round where more than half of the probes fail is ignored: the provider is more likely offline than the relays.
+- A round where more than half of the relays that passed their last probe fail is ignored: the provider is more likely offline than the relays. Relays that kept failing do not count, so that they cannot block every round.
 - An empty list is never published.
 
 Counting pubkeys can be gamed, since keys cost nothing. A relay pushed that way still has to pass 7 days of probes to stay listed, and a listed relay that serves only the provider's own relay list would take one home relay out of 8 from the users it lands on.

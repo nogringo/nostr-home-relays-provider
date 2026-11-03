@@ -57,7 +57,7 @@ func (s *Site) renderOverview(w http.ResponseWriter, status int, data overviewDa
 		data.Round = "Last round " + ago(state.LastRound) + ", next one " + ago(state.NextRound) + "."
 	}
 	if state.Ignored && !state.Running {
-		data.Round += " The last round was ignored: most probes failed, so the provider itself is likely offline."
+		data.Round += " The last round was ignored: most relays that passed before failed, so the provider itself is likely offline."
 	}
 	discovered := 0
 	for _, relay := range state.Relays {

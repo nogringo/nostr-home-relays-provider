@@ -110,7 +110,31 @@ func publish(ctx context.Context, relay *nostr.Relay, event nostr.Event) error {
 	if strings.HasPrefix(reason, "duplicate:") {
 		return nil
 	}
-	return fmt.Errorf("refused kind %d: %s", event.Kind, reason)
+	return refusal(fmt.Sprintf("refused kind %d", event.Kind), reason)
+}
+
+// The NIP-01 prefixes of the reasons a relay refuses for on purpose, as it will next time.
+var policyPrefixes = []string{"auth-required:", "blocked:", "invalid:", "mute:", "pow:", "restricted:"}
+
+// policyRefusal is a refusal by policy: the relay asks for payment, auth or proof of work, or
+// blocks the provider.
+type policyRefusal struct{ error }
+
+func refusal(message, reason string) error {
+	err := fmt.Errorf("%s: %s", message, reason)
+	for _, prefix := range policyPrefixes {
+		if strings.HasPrefix(reason, prefix) {
+			return policyRefusal{err}
+		}
+	}
+	return err
+}
+
+// refuses tells whether a failed probe says the next ones will fail too: the relay refuses by
+// policy, or its domain does not exist.
+func refuses(err error) bool {
+	var dns *net.DNSError
+	return errors.As(err, new(policyRefusal)) || (errors.As(err, &dns) && dns.IsNotFound)
 }
 
 func newest(ctx context.Context, relay *nostr.Relay, filter nostr.Filter) (*nostr.Event, error) {
@@ -142,7 +166,7 @@ func query(ctx context.Context, relay *nostr.Relay, filter nostr.Filter) ([]nost
 			if !ok {
 				select {
 				case reason := <-sub.ClosedReason:
-					return nil, fmt.Errorf("query closed: %s", reason)
+					return nil, refusal("query closed", reason)
 				default:
 					return nil, fmt.Errorf("query: %w", context.Cause(sub.Context))
 				}
@@ -151,7 +175,7 @@ func query(ctx context.Context, relay *nostr.Relay, filter nostr.Filter) ([]nost
 		case <-sub.EndOfStoredEvents:
 			return events, nil
 		case reason := <-sub.ClosedReason:
-			return nil, fmt.Errorf("query closed: %s", reason)
+			return nil, refusal("query closed", reason)
 		}
 	}
 }

@@ -106,6 +106,29 @@ func TestRoundKeepsTheListWhenMostProbesFail(t *testing.T) {
 	}
 }
 
+func TestRoundIsNotIgnoredForRelaysThatKeepFailing(t *testing.T) {
+	open := newTestRelay(t)
+	candidates := []string{open.url}
+	for range 3 {
+		paid := newTestRelay(t)
+		paid.relay.OnEvent = func(context.Context, nostr.Event) (bool, string) { return true, "restricted: members only" }
+		candidates = append(candidates, paid.url)
+	}
+	p := testProvider(t, nostr.Generate(), candidates)
+
+	for range 2 {
+		if err := p.Round(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if p.Status().Ignored {
+			t.Fatal("relays that never passed made the round ignored")
+		}
+	}
+	if !p.state.Relays[candidates[1]].Refusing {
+		t.Fatal("a relay refusing by policy is not marked as refusing")
+	}
+}
+
 func TestAdoptTakesOverThePublishedList(t *testing.T) {
 	relays := []*testRelay{newTestRelay(t), newTestRelay(t)}
 	candidates := []string{relays[0].url, relays[1].url}

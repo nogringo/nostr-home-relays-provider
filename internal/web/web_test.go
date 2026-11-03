@@ -337,6 +337,15 @@ func (ts *testSite) round(t *testing.T) {
 
 func newTestRelay(t *testing.T) string {
 	t.Helper()
+	return relayURL(startTestRelay(t))
+}
+
+func relayURL(server *httptest.Server) string {
+	return "ws://" + strings.TrimPrefix(server.URL, "http://")
+}
+
+func startTestRelay(t *testing.T) *httptest.Server {
+	t.Helper()
 	store := &slicestore.SliceStore{}
 	if err := store.Init(); err != nil {
 		t.Fatal(err)
@@ -346,7 +355,7 @@ func newTestRelay(t *testing.T) string {
 	relay.UseEventstore(store, 500)
 	server := httptest.NewServer(relay)
 	t.Cleanup(server.Close)
-	return "ws://" + strings.TrimPrefix(server.URL, "http://")
+	return server
 }
 
 func (ts *testSite) loginEvent(t *testing.T, sk nostr.SecretKey, createdAt nostr.Timestamp) nostr.Event {
@@ -412,10 +421,17 @@ func (ts *testSite) send(t *testing.T, method, path, contentType string, body io
 
 func TestOverviewSaysWhenTheLastRoundWasIgnored(t *testing.T) {
 	ts := newSignedInSite(t)
-	for _, unreachable := range []string{"ws://127.0.0.1:1", "ws://127.0.0.1:2", "ws://127.0.0.1:3"} {
-		if _, err := ts.Provider.AddCandidate(unreachable); err != nil {
+	var falling []*httptest.Server
+	for range 3 {
+		server := startTestRelay(t)
+		falling = append(falling, server)
+		if _, err := ts.Provider.AddCandidate(relayURL(server)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	ts.round(t)
+	for _, server := range falling {
+		server.Close()
 	}
 	if err := ts.Provider.Round(context.Background()); err != nil {
 		t.Fatal(err)

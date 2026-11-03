@@ -224,6 +224,28 @@ func TestForgetDropsADiscoveredRelayThatKeepsFailing(t *testing.T) {
 	}
 }
 
+func TestForgetDropsADiscoveredRelayThatKeepsRefusingSooner(t *testing.T) {
+	pinned := relayURLs(8)
+	state := testState(pinned)
+	paid, flaky := "wss://paid.example.com", "wss://flaky.example.com"
+	state.discover(map[string]int{paid: 50, flaky: 50}, start)
+	refused := outcome{err: policyRefusal{errors.New("restricted: members only")}}
+	round := func(at time.Time, flakyOutcome outcome) {
+		results := outcomes(pinned)
+		results[paid], results[flaky] = refused, flakyOutcome
+		state.update(results, at)
+	}
+	round(start, refused)
+	round(start.Add(time.Hour), outcome{err: errors.New("down")})
+
+	if forgotten := state.forget(start.Add(ForgetRefusingAfter - time.Hour)); len(forgotten) != 0 {
+		t.Fatalf("forgot %v too early", forgotten)
+	}
+	if forgotten := state.forget(start.Add(ForgetRefusingAfter)); !slices.Equal(forgotten, []string{paid}) {
+		t.Fatalf("forgot %v, want only the relay that refused every probe", forgotten)
+	}
+}
+
 func TestPublicRelay(t *testing.T) {
 	for url, want := range map[string]bool{
 		"wss://relay.example.com":      true,

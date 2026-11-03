@@ -110,8 +110,9 @@ func rules(settings provider.Settings) string {
 	if settings.MaxDiscovered > 0 {
 		discovery = fmt.Sprintf("Once a day, the provider reads the newest relay lists (NIP-65) on the listed relays, "+
 			"and makes candidates of the %d relays named by the most pubkeys, at least %d each. "+
-			"A discovered relay that fails every probe for %s is dropped for %s.",
-			settings.MaxDiscovered, settings.MinUsers, span(provider.ForgetAfter), span(provider.RediscoverAfter))
+			"A discovered relay is dropped for %s once it has failed every probe for %s, "+
+			"or refused every probe for %s because it asks for payment, auth or proof of work, blocks the provider, or its domain does not exist.",
+			settings.MaxDiscovered, settings.MinUsers, span(provider.RediscoverAfter), span(provider.ForgetAfter), span(provider.ForgetRefusingAfter))
 	}
 	return fmt.Sprintf("%s %s, it publishes its own relay list to each candidate and reads it back, without auth. "+
 		"A new list starts up for %s, or until the admin ends the start-up: nobody relies on it yet, so relays join as soon as they pass. "+

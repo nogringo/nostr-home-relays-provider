@@ -37,7 +37,7 @@ type Provider struct {
 	lastRound time.Time
 	running   bool
 	runNow    bool
-	// Set when most probes of the last round failed and its results were dropped.
+	// Set when most relays that passed failed in the last round, and its results were dropped.
 	ignored bool
 	// Wakes Run when a round is asked for or the interval changed.
 	poke chan struct{}
@@ -215,9 +215,13 @@ func (p *Provider) Round(ctx context.Context) error {
 	p.lastRound, p.running, p.runNow = time.Now(), true, false
 	candidates := p.state.candidates()
 	heldAt := make(map[string]nostr.Timestamp, len(candidates))
+	passed := map[string]bool{}
 	for _, url := range candidates {
 		if relay, ok := p.state.Relays[url]; ok {
 			heldAt[url] = relay.HeldAt
+			if relay.Passing && !relay.LastProbe.IsZero() {
+				passed[url] = true
+			}
 		}
 	}
 	relayList, err := p.relayList()
@@ -243,20 +247,24 @@ func (p *Provider) Round(ctx context.Context) error {
 		return nil
 	}
 
-	failed := 0
+	failed, fell := 0, 0
 	for _, url := range candidates {
 		if err := outcomes[url].err; err != nil {
 			failed++
+			if passed[url] {
+				fell++
+			}
 			p.log.Printf("%s failed: %v", url, err)
 		}
 	}
-	// A round where most relays fail says more about the provider's own network than about them.
-	ignored := failed*2 > len(outcomes)
+	// When most of the relays that passed fail at once, the provider's own network is the likely
+	// cause. Relays that kept failing say nothing about it, and would otherwise block every round.
+	ignored := fell*2 > len(passed)
 	p.mu.Lock()
 	p.ignored = ignored
 	p.mu.Unlock()
 	if ignored {
-		p.log.Printf("%d of %d probes failed, round ignored", failed, len(outcomes))
+		p.log.Printf("%d of the %d relays that passed failed, round ignored", fell, len(passed))
 		return nil
 	}
 
@@ -281,7 +289,7 @@ func (p *Provider) Round(ctx context.Context) error {
 		p.log.Printf("%s left the list", url)
 	}
 	for _, url := range forgotten {
-		p.log.Printf("%s forgotten: failing for %s", url, ForgetAfter)
+		p.log.Printf("%s forgotten for %s: it kept failing", url, RediscoverAfter)
 	}
 	if err != nil {
 		return err
@@ -469,7 +477,7 @@ type Status struct {
 	GrowthPerWeek int
 	JoinsLeft     int
 	StartUpEnds   time.Time
-	// Most probes of the last round failed, so its results were dropped.
+	// Most relays that passed failed in the last round, so its results were dropped.
 	Ignored bool
 }
 

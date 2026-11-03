@@ -23,10 +23,11 @@ const (
 	listsPerPage     = 500
 	// NIP-65 asks for a few relays. Longer lists come from accounts that write everywhere, and a
 	// few hundred of them would choose half the candidates.
-	maxListRelays    = 20
-	discoveryTimeout = time.Minute
-	ForgetAfter      = 7 * 24 * time.Hour
-	RediscoverAfter  = 30 * 24 * time.Hour
+	maxListRelays       = 20
+	discoveryTimeout    = time.Minute
+	ForgetAfter         = 7 * 24 * time.Hour
+	ForgetRefusingAfter = 24 * time.Hour
+	RediscoverAfter     = 30 * 24 * time.Hour
 )
 
 func (p *Provider) discoveryDue() bool {

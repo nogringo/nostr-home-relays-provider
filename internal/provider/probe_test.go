@@ -2,7 +2,10 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"iter"
+	"net"
 	"strings"
 	"testing"
 
@@ -36,8 +39,30 @@ func TestProbeFailsWhenTheRelayRefusesRelayLists(t *testing.T) {
 	relay.relay.OnEvent = func(context.Context, nostr.Event) (bool, string) { return true, "blocked: members only" }
 
 	_, err := probe(context.Background(), relay.url, signedRelayList(t, nostr.Generate()), 0)
-	if err == nil || !strings.Contains(err.Error(), "members only") {
+	if err == nil || !strings.Contains(err.Error(), "members only") || !refuses(err) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRefuses(t *testing.T) {
+	dial := func(err error) error {
+		return fmt.Errorf("connect: %w", &net.OpError{Op: "dial", Net: "tcp", Err: err})
+	}
+	for _, test := range []struct {
+		err  error
+		want bool
+	}{
+		{refusal("refused kind 10002", "blocked: not in web of trust"), true},
+		{refusal("query closed", "auth-required: you must auth"), true},
+		{refusal("refused kind 10002", "rate-limited: slow down"), false},
+		{refusal("refused kind 10002", "You ran out of time!"), false},
+		{dial(&net.DNSError{Err: "no such host", Name: "gone.example.com", IsNotFound: true}), true},
+		{dial(errors.New("connection refused")), false},
+		{nil, false},
+	} {
+		if got := refuses(test.err); got != test.want {
+			t.Errorf("refuses(%v) = %v", test.err, got)
+		}
 	}
 }
 

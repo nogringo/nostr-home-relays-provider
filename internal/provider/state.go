@@ -44,7 +44,9 @@ type Relay struct {
 	OnTrial bool `json:"onTrial,omitempty"`
 	Passing bool `json:"passing"`
 	// Start of the current run of passed, or failed, probes.
-	Since     time.Time `json:"since"`
+	Since time.Time `json:"since"`
+	// Every failed probe of the current run said the relay will keep refusing.
+	Refusing  bool      `json:"refusing,omitempty"`
 	LastProbe time.Time `json:"lastProbe"`
 	LastError string    `json:"lastError,omitempty"`
 	// created_at of the newest relay list of ours the relay was seen serving.
@@ -175,10 +177,11 @@ func (s *State) update(outcomes map[string]outcome, now time.Time) (joined, left
 			continue
 		}
 		relay := s.relay(url)
-		passing := outcome.err == nil
+		passing, refusing := outcome.err == nil, refuses(outcome.err)
 		if relay.Since.IsZero() || relay.Passing != passing {
-			relay.Passing, relay.Since = passing, now
+			relay.Passing, relay.Since, relay.Refusing = passing, now, refusing
 		}
+		relay.Refusing = relay.Refusing && refusing
 		relay.LastProbe, relay.HeldAt, relay.LastError = now, outcome.heldAt, ""
 		if !passing {
 			relay.LastError = outcome.err.Error()
@@ -267,12 +270,16 @@ func (s *State) discover(users map[string]int, now time.Time) (added, dropped []
 	return added, dropped
 }
 
-// forget drops the discovered relays that failed every probe for ForgetAfter, and keeps them out
-// of discovery for RediscoverAfter, so that dead relays do not hold the places of live ones.
+// forget drops the discovered relays that failed every probe for ForgetAfter, or refused every
+// probe for ForgetRefusingAfter, and keeps them out of discovery for RediscoverAfter, so that dead
+// relays do not hold the places of live ones.
 func (s *State) forget(now time.Time) (forgotten []string) {
 	for _, url := range s.Discovered {
 		relay, ok := s.Relays[url]
-		if ok && !relay.Listed && !relay.Passing && !relay.LastProbe.IsZero() && now.Sub(relay.Since) >= ForgetAfter {
+		if !ok || relay.Listed || relay.Passing || relay.LastProbe.IsZero() {
+			continue
+		}
+		if failing := now.Sub(relay.Since); failing >= ForgetAfter || (relay.Refusing && failing >= ForgetRefusingAfter) {
 			forgotten = append(forgotten, url)
 		}
 	}

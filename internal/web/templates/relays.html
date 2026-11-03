@@ -11,5 +11,8 @@
 </div>
 {{if .Pages}}<nav class="pages" aria-label="Pages of relays">{{with .Previous}}<a href="{{.}}" rel="prev" aria-label="Previous page">← <span class="label">Previous</span></a>{{end}}{{range .Pages}}{{if not .Number}}<span>...</span>{{else}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Number}}</a>{{end}}{{end}}{{with .Next}}<a href="{{.}}" rel="next" aria-label="Next page"><span class="label">Next</span> →</a>{{end}}<span class="range">{{.Shown}}</span></nav>
 {{end}}{{else}}<p class="note">None right now.</p>
-{{end}}<p class="note">{{.Rules}}</p>
+{{end}}<details>
+<summary>How relays are chosen</summary>
+<ul class="rules">{{range .Rules}}<li>{{.}}</li>{{end}}</ul>
+</details>
 {{end}}

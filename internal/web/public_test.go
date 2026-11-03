@@ -27,7 +27,7 @@ func TestRelayRowShowsABriefOutage(t *testing.T) {
 	if row.Status != "Listed, brief outage" || row.Detail != "Failing for 1 hour, forgiven if it passes again within 2 hours." || row.Error != relay.LastError {
 		t.Fatalf("row %+v", row)
 	}
-	if rules := rules(provider.DefaultSettings()); !strings.Contains(rules, "one outage a day shorter than 3 hours") {
+	if rules := rules(provider.DefaultSettings()); !strings.Contains(strings.Join(rules, " "), "one outage a day shorter than 3 hours") {
 		t.Fatalf("rules %q", rules)
 	}
 }

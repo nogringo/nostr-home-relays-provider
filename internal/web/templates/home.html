@@ -26,6 +26,7 @@
 
 <section id="relays">
 <h2>Relays</h2>
+{{with .StartingUpUntil}}<p class="note">The list is starting up until {{.}}: relays join as soon as they pass.</p>{{end}}
 {{template "relays" .}}
 </section>
 {{end}}

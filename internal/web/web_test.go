@@ -248,7 +248,7 @@ func TestPagesRender(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/", []string{"Show home relays", "naddr1", "/list.json", "Listed, on trial", "starting up until", "Show the event"}},
+		{"/", []string{"Show home relays", "naddr1", "/list.json", "Listed, on trial", "starting up until", "How relays are chosen", "Show the event"}},
 		{"/" + npub, []string{"Home relays", npub, "Distance", ".json"}},
 		{"/admin", []string{"relays listed", "Run a round now", "End the start-up", "Exclude", "Pin a candidate", "Pinned", "Discovery runs before the next round"}},
 		{"/admin/settings", []string{`value="60"`, `value="168"`, `value="72"`, `value="10"`, `value="100"`, "Save settings", "npub1"}},

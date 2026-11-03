@@ -30,7 +30,7 @@ type relaysView struct {
 	// Such as "51 to 100 of 226".
 	Shown string
 	Path  string
-	Rules string
+	Rules []string
 	Admin bool
 }
 
@@ -71,9 +71,6 @@ func newRelaysView(status provider.Status, admin bool, group string, page int) r
 	view := relaysView{Admin: admin, Path: "/", Rules: rules(status.Settings)}
 	if admin {
 		view.Path = "/admin"
-	}
-	if status.StartUpEnds.After(now) {
-		view.Rules += " The list is starting up until " + status.StartUpEnds.UTC().Format("January 2") + "."
 	}
 	counts := map[string]int{"all": len(status.Relays)}
 	var rows []relayRow
@@ -218,25 +215,30 @@ func when(t, now time.Time) string {
 	return "in " + span(t.Sub(now))
 }
 
-func rules(settings provider.Settings) string {
-	discovery := "Candidates are pinned by the admin: discovery is off."
+func rules(settings provider.Settings) []string {
+	rules := []string{"Candidates are pinned by the admin: discovery is off."}
 	if settings.MaxDiscovered > 0 {
-		discovery = fmt.Sprintf("Once a day, the provider reads the newest relay lists (NIP-65) on the listed relays, "+
-			"and makes candidates of the %d relays named by the most pubkeys, at least %d each. "+
-			"A discovered relay is dropped for %s once it has failed every probe for %s, "+
-			"or refused every probe for %s because it asks for payment, auth or proof of work, blocks the provider, or its domain does not exist.",
-			settings.MaxDiscovered, settings.MinUsers, span(provider.RediscoverAfter), span(provider.ForgetAfter), span(provider.ForgetRefusingAfter))
+		rules = []string{
+			fmt.Sprintf("Once a day, the provider reads the newest relay lists (NIP-65) on the listed relays, "+
+				"and makes candidates of the %d relays named by the most pubkeys, at least %d each.", settings.MaxDiscovered, settings.MinUsers),
+			fmt.Sprintf("A discovered relay is dropped for %s once it has failed every probe for %s, "+
+				"or refused every probe for %s because it asks for payment, auth or proof of work, blocks the provider, or its domain does not exist.",
+				span(provider.RediscoverAfter), span(provider.ForgetAfter), span(provider.ForgetRefusingAfter)),
+		}
 	}
-	return fmt.Sprintf("%s %s, it publishes its own relay list to each candidate and reads it back, without auth. "+
-		"A new list starts up for %s, or until the admin ends the start-up: nobody relies on it yet, so relays join as soon as they pass. "+
-		"Afterwards, a relay joins once it has passed every probe for %s, in turn: the list grows by an eighth of its size a week at most, "+
-		"so that the home relays of each user change by about one a week. "+
-		"While the list has fewer than %d relays, pinned relays join as soon as they pass, then the most named discovered ones. "+
-		"A relay listed before it passed every probe for %[4]s is on trial: until it has, it leaves as soon as it fails beyond a brief outage. "+
-		"Any other listed relay leaves once it has failed every probe for %[6]s. "+
-		"A run of passed probes goes on through one outage a day shorter than %[7]s, unless the relay lost the relay list it held or refuses by policy.",
-		discovery, every(settings.ProbeInterval), span(provider.StartUp(settings.JoinAfter)), span(settings.JoinAfter), homerelays.Count, span(settings.LeaveAfter),
-		span(provider.BriefOutage))
+	joinAfter := span(settings.JoinAfter)
+	return append(rules,
+		every(settings.ProbeInterval)+", the provider publishes its own relay list to each candidate and reads it back, without auth.",
+		fmt.Sprintf("A new list starts up for %s, or until the admin ends the start-up: nobody relies on it yet, so relays join as soon as they pass.",
+			span(provider.StartUp(settings.JoinAfter))),
+		fmt.Sprintf("After the start-up, a relay joins once it has passed every probe for %s, in turn: the list grows by an eighth of its size a week at most, "+
+			"so that the home relays of each user change by about one a week.", joinAfter),
+		fmt.Sprintf("While the list has fewer than %d relays, pinned relays join as soon as they pass, then the most named discovered ones.", homerelays.Count),
+		fmt.Sprintf("A relay listed before it passed every probe for %s is on trial: until it has, it leaves as soon as it fails beyond a brief outage.", joinAfter),
+		fmt.Sprintf("Any other listed relay leaves once it has failed every probe for %s.", span(settings.LeaveAfter)),
+		fmt.Sprintf("A run of passed probes goes on through one outage a day shorter than %s, unless the relay lost the relay list it held or refuses by policy.",
+			span(provider.BriefOutage)),
+	)
 }
 
 // every reads "Every hour" rather than "Every 1 hour".
@@ -259,6 +261,8 @@ type homeData struct {
 	Listed    int
 	Published time.Time
 	Event     string
+	// Such as "November 17", empty once the start-up is over.
+	StartingUpUntil string
 }
 
 func (s *Site) home(w http.ResponseWriter, r *http.Request) {
@@ -289,6 +293,9 @@ func (s *Site) renderHome(w http.ResponseWriter, r *http.Request, status int, qu
 		Count:      homerelays.Count,
 		Npub:       nip19.EncodeNpub(state.PubKey),
 		Naddr:      s.Provider.Naddr(),
+	}
+	if state.StartUpEnds.After(time.Now()) {
+		data.StartingUpUntil = state.StartUpEnds.UTC().Format("January 2")
 	}
 	if state.List != nil {
 		data.HasList, data.Listed, data.Published = true, len(homerelays.Candidates(*state.List)), state.List.CreatedAt.Time()

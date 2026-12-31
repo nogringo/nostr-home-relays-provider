@@ -17,12 +17,10 @@ import (
 	"time"
 
 	"fiatjaf.com/nostr"
-	"fiatjaf.com/nostr/eventstore"
-	"fiatjaf.com/nostr/eventstore/slicestore"
-	"fiatjaf.com/nostr/khatru"
 	"fiatjaf.com/nostr/nip19"
 
 	"nostr-home-relays-provider/internal/provider"
+	"nostr-home-relays-provider/internal/testrelay"
 )
 
 var (
@@ -305,7 +303,7 @@ func newTestSite(t *testing.T, fixedAdmin *nostr.PubKey) *testSite {
 		SecretKey: &key,
 		DataPath:  t.TempDir(),
 		Settings: provider.Settings{
-			Candidates:    []string{newTestRelay(t), newTestRelay(t)},
+			Candidates:    []string{testrelay.New(t).URL, testrelay.New(t).URL},
 			ProbeInterval: time.Hour,
 			JoinAfter:     7 * 24 * time.Hour,
 			LeaveAfter:    3 * 24 * time.Hour,
@@ -346,42 +344,6 @@ func (ts *testSite) round(t *testing.T) {
 	}
 	if ts.Provider.Status().List == nil {
 		t.Fatal("no list after a round")
-	}
-}
-
-func newTestRelay(t *testing.T) string {
-	t.Helper()
-	return relayURL(startTestRelay(t))
-}
-
-func relayURL(server *httptest.Server) string {
-	return "ws://" + strings.TrimPrefix(server.URL, "http://")
-}
-
-func startTestRelay(t *testing.T) *httptest.Server {
-	t.Helper()
-	store := &slicestore.SliceStore{}
-	if err := store.Init(); err != nil {
-		t.Fatal(err)
-	}
-	relay := khatru.NewRelay()
-	relay.Log = log.New(io.Discard, "", 0)
-	relay.UseEventstore(store, 500)
-	relay.StoreEvent = withoutBroadcast(relay.StoreEvent)
-	relay.ReplaceEvent = withoutBroadcast(relay.ReplaceEvent)
-	server := httptest.NewServer(relay)
-	t.Cleanup(server.Close)
-	return server
-}
-
-// withoutBroadcast reports saved events as duplicates so khatru skips the broadcast, which races
-// with a CLOSE on the same connection (khatru listener.go). The provider only reads stored events.
-func withoutBroadcast(save func(context.Context, nostr.Event) error) func(context.Context, nostr.Event) error {
-	return func(ctx context.Context, event nostr.Event) error {
-		if err := save(ctx, event); err != nil {
-			return err
-		}
-		return eventstore.ErrDupEvent
 	}
 }
 
@@ -448,17 +410,17 @@ func (ts *testSite) send(t *testing.T, method, path, contentType string, body io
 
 func TestOverviewSaysWhenTheLastRoundWasIgnored(t *testing.T) {
 	ts := newSignedInSite(t)
-	var falling []*httptest.Server
+	var falling []*testrelay.Relay
 	for range 3 {
-		server := startTestRelay(t)
-		falling = append(falling, server)
-		if _, err := ts.Provider.AddCandidate(relayURL(server)); err != nil {
+		relay := testrelay.New(t)
+		falling = append(falling, relay)
+		if _, err := ts.Provider.AddCandidate(relay.URL); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ts.round(t)
-	for _, server := range falling {
-		server.Close()
+	for _, relay := range falling {
+		relay.Close()
 	}
 	if err := ts.Provider.Round(context.Background()); err != nil {
 		t.Fatal(err)

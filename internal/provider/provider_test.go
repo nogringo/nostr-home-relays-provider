@@ -15,6 +15,7 @@ import (
 	"fiatjaf.com/nostr"
 
 	"nostr-home-relays-provider/internal/homerelays"
+	"nostr-home-relays-provider/internal/testrelay"
 )
 
 func testProvider(t *testing.T, key nostr.SecretKey, candidates []string) *Provider {
@@ -35,11 +36,11 @@ func testProvider(t *testing.T, key nostr.SecretKey, candidates []string) *Provi
 	return p
 }
 
-func storedList(t *testing.T, relay *testRelay, author nostr.PubKey) *nostr.Event {
+func storedList(t *testing.T, relay *testrelay.Relay, author nostr.PubKey) *nostr.Event {
 	t.Helper()
 	filter := nostr.Filter{Kinds: []nostr.Kind{homerelays.Kind}, Authors: []nostr.PubKey{author}, Tags: nostr.TagMap{"d": {homerelays.ListName}}}
-	for event := range relay.store.QueryEvents(filter, 1) {
-		return &event
+	if events := relay.Query(filter); len(events) > 0 {
+		return &events[0]
 	}
 	return nil
 }
@@ -53,11 +54,11 @@ func listRelays(event *nostr.Event) []string {
 }
 
 func TestRoundListsThePassingCandidatesOnEachOfThem(t *testing.T) {
-	relays := []*testRelay{newTestRelay(t), newTestRelay(t), newTestRelay(t), newTestRelay(t)}
-	relays[3].relay.OnEvent = func(context.Context, nostr.Event) (bool, string) { return true, "blocked: no" }
+	relays := []*testrelay.Relay{testrelay.New(t), testrelay.New(t), testrelay.New(t), testrelay.New(t)}
+	relays[3].RefuseEvent = func(nostr.Event) string { return "blocked: no" }
 	var candidates []string
 	for _, relay := range relays {
-		candidates = append(candidates, relay.url)
+		candidates = append(candidates, relay.URL)
 	}
 	key := nostr.Generate()
 	p := testProvider(t, key, candidates)
@@ -70,7 +71,7 @@ func TestRoundListsThePassingCandidatesOnEachOfThem(t *testing.T) {
 	for _, relay := range relays[:3] {
 		list := storedList(t, relay, key.Public())
 		if list == nil || !slices.Equal(listRelays(list), want) || list.Content != "" {
-			t.Fatalf("list on %s: %v", relay.url, list)
+			t.Fatalf("list on %s: %v", relay.URL, list)
 		}
 	}
 	if storedList(t, relays[3], key.Public()) != nil {
@@ -84,10 +85,10 @@ func TestRoundListsThePassingCandidatesOnEachOfThem(t *testing.T) {
 }
 
 func TestRoundKeepsTheListWhenMostProbesFail(t *testing.T) {
-	relays := []*testRelay{newTestRelay(t), newTestRelay(t), newTestRelay(t)}
+	relays := []*testrelay.Relay{testrelay.New(t), testrelay.New(t), testrelay.New(t)}
 	var candidates []string
 	for _, relay := range relays {
-		candidates = append(candidates, relay.url)
+		candidates = append(candidates, relay.URL)
 	}
 	p := testProvider(t, nostr.Generate(), candidates)
 	if err := p.Round(context.Background()); err != nil {
@@ -95,8 +96,8 @@ func TestRoundKeepsTheListWhenMostProbesFail(t *testing.T) {
 	}
 	list := p.state.List
 
-	relays[0].close()
-	relays[1].close()
+	relays[0].Close()
+	relays[1].Close()
 	p.state.Settings.LeaveAfter = time.Nanosecond
 	for range 2 {
 		if err := p.Round(context.Background()); err != nil {
@@ -109,12 +110,12 @@ func TestRoundKeepsTheListWhenMostProbesFail(t *testing.T) {
 }
 
 func TestRoundIsNotIgnoredForRelaysThatKeepFailing(t *testing.T) {
-	open := newTestRelay(t)
-	candidates := []string{open.url}
+	open := testrelay.New(t)
+	candidates := []string{open.URL}
 	for range 3 {
-		paid := newTestRelay(t)
-		paid.relay.OnEvent = func(context.Context, nostr.Event) (bool, string) { return true, "restricted: members only" }
-		candidates = append(candidates, paid.url)
+		paid := testrelay.New(t)
+		paid.RefuseEvent = func(nostr.Event) string { return "restricted: members only" }
+		candidates = append(candidates, paid.URL)
 	}
 	p := testProvider(t, nostr.Generate(), candidates)
 
@@ -132,14 +133,11 @@ func TestRoundIsNotIgnoredForRelaysThatKeepFailing(t *testing.T) {
 }
 
 func TestRoundLogsAFailureOnceForEachReason(t *testing.T) {
-	open, paid := newTestRelay(t), newTestRelay(t)
+	open, paid := testrelay.New(t), testrelay.New(t)
 	var reason atomic.Value
 	reason.Store("restricted: members only")
-	paid.relay.OnEvent = func(context.Context, nostr.Event) (bool, string) {
-		reason := reason.Load().(string)
-		return reason != "", reason
-	}
-	p := testProvider(t, nostr.Generate(), []string{open.url, paid.url})
+	paid.RefuseEvent = func(nostr.Event) string { return reason.Load().(string) }
+	p := testProvider(t, nostr.Generate(), []string{open.URL, paid.URL})
 	var logs strings.Builder
 	p.log = log.New(&logs, "", 0)
 	round := func() {
@@ -151,17 +149,17 @@ func TestRoundLogsAFailureOnceForEachReason(t *testing.T) {
 
 	round()
 	round()
-	if n := strings.Count(logs.String(), paid.url+" failed"); n != 1 {
+	if n := strings.Count(logs.String(), paid.URL+" failed"); n != 1 {
 		t.Fatalf("the same failure logged %d times:\n%s", n, logs.String())
 	}
 	reason.Store("blocked: go away")
 	round()
-	if n := strings.Count(logs.String(), paid.url+" failed"); n != 2 {
+	if n := strings.Count(logs.String(), paid.URL+" failed"); n != 2 {
 		t.Fatalf("a new reason logged %d failures in all:\n%s", n, logs.String())
 	}
 	reason.Store("")
 	round()
-	if !strings.Contains(logs.String(), paid.url+" passes again") {
+	if !strings.Contains(logs.String(), paid.URL+" passes again") {
 		t.Fatalf("the recovery is not logged:\n%s", logs.String())
 	}
 }
@@ -195,8 +193,8 @@ func TestHealthFailsWhenARoundIsLate(t *testing.T) {
 }
 
 func TestAdoptTakesOverThePublishedList(t *testing.T) {
-	relays := []*testRelay{newTestRelay(t), newTestRelay(t)}
-	candidates := []string{relays[0].url, relays[1].url}
+	relays := []*testrelay.Relay{testrelay.New(t), testrelay.New(t)}
+	candidates := []string{relays[0].URL, relays[1].URL}
 	key := nostr.Generate()
 	first := testProvider(t, key, candidates)
 	if err := first.Round(context.Background()); err != nil {
@@ -266,43 +264,43 @@ func TestAddCandidateNormalizesAndAsksForARound(t *testing.T) {
 }
 
 func TestExcludeTakesARelayOffTheListAtOnce(t *testing.T) {
-	relays := []*testRelay{newTestRelay(t), newTestRelay(t)}
-	p := testProvider(t, nostr.Generate(), []string{relays[0].url, relays[1].url})
+	relays := []*testrelay.Relay{testrelay.New(t), testrelay.New(t)}
+	p := testProvider(t, nostr.Generate(), []string{relays[0].URL, relays[1].URL})
 	if err := p.Round(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := p.Exclude(relays[0].url); err != nil {
+	if err := p.Exclude(relays[0].URL); err != nil {
 		t.Fatal(err)
 	}
 	status := p.Status()
-	if got := homerelays.Candidates(*status.List); !slices.Equal(got, []string{relays[1].url}) {
+	if got := homerelays.Candidates(*status.List); !slices.Equal(got, []string{relays[1].URL}) {
 		t.Fatalf("list %v", got)
 	}
-	if !slices.Equal(status.Settings.Excluded, []string{relays[0].url}) {
+	if !slices.Equal(status.Settings.Excluded, []string{relays[0].URL}) {
 		t.Fatalf("excluded %v", status.Settings.Excluded)
 	}
-	if err := p.Exclude(relays[1].url); err == nil {
+	if err := p.Exclude(relays[1].URL); err == nil {
 		t.Fatal("expected the last candidate to stay")
 	}
 
 	saved, err := loadState(p.statePath)
-	if err != nil || !slices.Equal(saved.Settings.Candidates, []string{relays[1].url}) || saved.List.ID != status.List.ID {
+	if err != nil || !slices.Equal(saved.Settings.Candidates, []string{relays[1].URL}) || saved.List.ID != status.List.ID {
 		t.Fatalf("state was not saved: %v", err)
 	}
 
-	if _, err := p.AddCandidate(relays[0].url); err != nil {
+	if _, err := p.AddCandidate(relays[0].URL); err != nil {
 		t.Fatal(err)
 	}
-	if status := p.Status(); len(status.Settings.Excluded) != 0 || !slices.Contains(status.Settings.Candidates, relays[0].url) {
+	if status := p.Status(); len(status.Settings.Excluded) != 0 || !slices.Contains(status.Settings.Candidates, relays[0].URL) {
 		t.Fatalf("pinning did not lift the exclusion: %+v", status.Settings)
 	}
 }
 
 func TestDiscoverCountsTheMonitorsReachingEachRelay(t *testing.T) {
-	source := newTestRelay(t)
+	source := testrelay.New(t)
 	p := testProvider(t, nostr.Generate(), []string{"wss://pinned.example.com"})
-	p.state.Settings.MonitorRelays = []string{source.url}
+	p.state.Settings.MonitorRelays = []string{source.URL}
 	p.state.Settings.MinMonitors, p.state.Settings.MaxDiscovered = 2, 100
 
 	report := func(monitor nostr.SecretKey, at nostr.Timestamp, relay string) {
@@ -312,9 +310,7 @@ func TestDiscoverCountsTheMonitorsReachingEachRelay(t *testing.T) {
 		if err := event.Sign(monitor); err != nil {
 			t.Fatal(err)
 		}
-		if err := source.store.SaveEvent(event); err != nil {
-			t.Fatal(err)
-		}
+		source.Save(event)
 	}
 	now := nostr.Now()
 	stale := now - nostr.Timestamp(reportedWithin/time.Second) - 60
@@ -366,10 +362,10 @@ func TestDiscoverCountsTheMonitorsReachingEachRelay(t *testing.T) {
 }
 
 func TestDiscoverKeepsTheCandidatesWhenNoMonitorRelayAnswers(t *testing.T) {
-	down := newTestRelay(t)
-	down.close()
+	down := testrelay.New(t)
+	down.Close()
 	p := testProvider(t, nostr.Generate(), []string{"wss://pinned.example.com"})
-	p.state.Settings.MonitorRelays = []string{down.url}
+	p.state.Settings.MonitorRelays = []string{down.URL}
 	p.state.Settings.MinMonitors, p.state.Settings.MaxDiscovered = 1, 100
 	p.state.discover(map[string]int{"wss://found.example.com": 5}, start)
 
